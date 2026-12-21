@@ -19,6 +19,10 @@ internal sealed class DlsiteFetchResult
 
     public string? CoverExtension { get; init; }
 
+    public byte[]? BackgroundBytes { get; init; }
+
+    public string? BackgroundExtension { get; init; }
+
     public string? Error { get; init; }
 
     public bool Succeeded => Product is not null && Error is null;
@@ -91,30 +95,65 @@ internal sealed class DlsiteHttpFetcher : IDlsiteFetcher
             return new DlsiteFetchResult { Error = "Product was not found." };
         }
 
-        if (string.IsNullOrWhiteSpace(product.ImageUrl))
+        byte[]? coverBytes = null;
+        string? coverExtension = null;
+        if (!string.IsNullOrWhiteSpace(product.ImageUrl))
         {
-            return new DlsiteFetchResult { Product = product };
-        }
-
-        try
-        {
-            var bytes = await GetBytesWithRetryAsync(product.ImageUrl, cancellationToken).ConfigureAwait(false);
-            if (bytes is null || bytes.Length == 0)
+            try
             {
-                return new DlsiteFetchResult { Product = product, Error = "Cover image was empty." };
+                coverBytes = await GetBytesWithRetryAsync(product.ImageUrl, cancellationToken).ConfigureAwait(false);
+                if (coverBytes is null || coverBytes.Length == 0)
+                {
+                    return new DlsiteFetchResult { Product = product, Error = "Cover image was empty." };
+                }
+
+                coverExtension = string.IsNullOrWhiteSpace(product.ImageExtension) ? ExtensionFromUrl(product.ImageUrl) : product.ImageExtension;
             }
-
-            return new DlsiteFetchResult
+            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException)
             {
-                Product = product,
-                CoverBytes = bytes,
-                CoverExtension = string.IsNullOrWhiteSpace(product.ImageExtension) ? ExtensionFromUrl(product.ImageUrl) : product.ImageExtension
-            };
+                return new DlsiteFetchResult { Product = product, Error = "Cover download failed: " + exception.Message };
+            }
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException)
+
+        byte[]? backgroundBytes = null;
+        string? backgroundExtension = null;
+        if (!string.IsNullOrWhiteSpace(product.BackgroundImageUrl))
         {
-            return new DlsiteFetchResult { Product = product, Error = "Cover download failed: " + exception.Message };
+            if (coverBytes is not null && string.Equals(product.BackgroundImageUrl, product.ImageUrl, StringComparison.OrdinalIgnoreCase))
+            {
+                // カバーと同じ URL のときは再取得しない。
+                backgroundBytes = coverBytes;
+                backgroundExtension = coverExtension;
+            }
+            else
+            {
+                try
+                {
+                    backgroundBytes = await GetBytesWithRetryAsync(product.BackgroundImageUrl, cancellationToken).ConfigureAwait(false);
+                    if (backgroundBytes is null || backgroundBytes.Length == 0)
+                    {
+                        return new DlsiteFetchResult { Product = product, Error = "Background image was empty." };
+                    }
+
+                    backgroundExtension = string.IsNullOrWhiteSpace(product.BackgroundImageExtension)
+                        ? ExtensionFromUrl(product.BackgroundImageUrl)
+                        : product.BackgroundImageExtension;
+                }
+                catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException)
+                {
+                    return new DlsiteFetchResult { Product = product, Error = "Background download failed: " + exception.Message };
+                }
+            }
         }
+
+        return new DlsiteFetchResult
+        {
+            Product = product,
+            CoverBytes = coverBytes,
+            CoverExtension = coverExtension,
+            BackgroundBytes = backgroundBytes,
+            BackgroundExtension = backgroundExtension
+        };
     }
 
     private async Task<string?> GetStringWithRetryAsync(string url, CancellationToken cancellationToken)

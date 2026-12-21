@@ -121,6 +121,11 @@ namespace LocalGameCatalog.Core
             AppendProperty(builder, "name", game.Name, first: false, quote: true);
             AppendProperty(builder, "productUrl", game.ProductUrl, first: false, quote: true);
             AppendProperty(builder, "coverImage", game.CoverImage ?? "", first: false, quote: true);
+            if (!string.IsNullOrWhiteSpace(game.BackgroundImage))
+            {
+                AppendProperty(builder, "backgroundImage", game.BackgroundImage, first: false, quote: true);
+            }
+
             if (!string.IsNullOrWhiteSpace(game.Developer))
             {
                 AppendProperty(builder, "developer", game.Developer!, first: false, quote: true);
@@ -148,6 +153,7 @@ namespace LocalGameCatalog.Core
                 Name = RequireString(values, "name"),
                 ProductUrl = RequireString(values, "productUrl"),
                 CoverImage = OptionalString(values, "coverImage") ?? "",
+                BackgroundImage = OptionalString(values, "backgroundImage") ?? "",
                 Developer = OptionalString(values, "developer"),
                 ReleaseDate = OptionalString(values, "releaseDate")
             };

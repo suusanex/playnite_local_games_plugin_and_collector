@@ -88,7 +88,7 @@ internal static class CollectorApp
 
         var succeeded = new Dictionary<string, CatalogGame>(StringComparer.Ordinal);
         var failed = new HashSet<string>(StringComparer.Ordinal);
-        var pendingCovers = new List<PendingCover>();
+        var pendingMedia = new List<PendingMedia>();
         foreach (var productId in requestedIds)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -111,7 +111,7 @@ internal static class CollectorApp
 
             try
             {
-                succeeded[CatalogIds.Create("dlsite", productId)] = CreateRecord(output, result, pendingCovers);
+                succeeded[CatalogIds.Create("dlsite", productId)] = CreateRecord(output, result, pendingMedia);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
             {
@@ -128,14 +128,14 @@ internal static class CollectorApp
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
         {
-            DiscardCovers(pendingCovers);
+            DiscardMedia(pendingMedia);
             stderr.WriteLine("ERROR catalog write failed: " + exception.Message);
             return 2;
         }
 
         try
         {
-            CommitCovers(pendingCovers);
+            CommitMedia(pendingMedia);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -148,24 +148,32 @@ internal static class CollectorApp
         return failureCount == 0 ? 0 : 1;
     }
 
-    private static CatalogGame CreateRecord(string catalogPath, DlsiteFetchResult result, List<PendingCover> pendingCovers)
+    private static CatalogGame CreateRecord(string catalogPath, DlsiteFetchResult result, List<PendingMedia> pendingMedia)
     {
         var product = result.Product ?? throw new InvalidDataException("Product is missing.");
         var coverImage = "";
         if (result.CoverBytes is { Length: > 0 })
         {
             coverImage = CatalogPaths.CoverRelativePath("dlsite", product.WorkNo, result.CoverExtension ?? "jpg");
-            var fullPath = CatalogPaths.ResolveCover(catalogPath, coverImage);
-            // JSONL の置換に失敗したとき既存カバーを消さないよう、確定までは別ファイルへ書く。
-            var stagingPath = fullPath + ".new";
-            var directory = Path.GetDirectoryName(fullPath);
-            if (!string.IsNullOrEmpty(directory))
-            {
-                Directory.CreateDirectory(directory);
-            }
+            StageMedia(catalogPath, coverImage, result.CoverBytes, "cover.", pendingMedia);
+        }
 
-            File.WriteAllBytes(stagingPath, result.CoverBytes);
-            pendingCovers.Add(new PendingCover(fullPath, stagingPath));
+        var backgroundImage = "";
+        if (result.BackgroundBytes is { Length: > 0 })
+        {
+            var sameAsCover = coverImage.Length > 0
+                && !string.IsNullOrWhiteSpace(product.BackgroundImageUrl)
+                && string.Equals(product.BackgroundImageUrl, product.ImageUrl, StringComparison.OrdinalIgnoreCase);
+            if (sameAsCover)
+            {
+                // カバー画像と同じときはファイルを複製せず同じパスを参照する。
+                backgroundImage = coverImage;
+            }
+            else
+            {
+                backgroundImage = CatalogPaths.BackgroundRelativePath("dlsite", product.WorkNo, result.BackgroundExtension ?? "jpg");
+                StageMedia(catalogPath, backgroundImage, result.BackgroundBytes, "background.", pendingMedia);
+            }
         }
 
         return new CatalogGame
@@ -177,53 +185,72 @@ internal static class CollectorApp
             Name = product.Name,
             ProductUrl = product.ProductUrl,
             CoverImage = coverImage,
+            BackgroundImage = backgroundImage,
             Developer = product.MakerName,
             ReleaseDate = product.ReleaseDate
         };
     }
 
-    private sealed class PendingCover
+    private static void StageMedia(string catalogPath, string relativePath, byte[] bytes, string filePrefix, List<PendingMedia> pendingMedia)
     {
-        public PendingCover(string finalPath, string stagingPath)
+        var fullPath = CatalogPaths.ResolveCover(catalogPath, relativePath);
+        // JSONL の置換に失敗したとき既存画像を消さないよう、確定までは別ファイルへ書く。
+        var stagingPath = fullPath + ".new";
+        var directory = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        File.WriteAllBytes(stagingPath, bytes);
+        pendingMedia.Add(new PendingMedia(fullPath, stagingPath, filePrefix));
+    }
+
+    private sealed class PendingMedia
+    {
+        public PendingMedia(string finalPath, string stagingPath, string filePrefix)
         {
             FinalPath = finalPath;
             StagingPath = stagingPath;
+            FilePrefix = filePrefix;
         }
 
         public string FinalPath { get; }
 
         public string StagingPath { get; }
+
+        public string FilePrefix { get; }
     }
 
-    private static void CommitCovers(List<PendingCover> pendingCovers)
+    private static void CommitMedia(List<PendingMedia> pendingMedia)
     {
-        foreach (var cover in pendingCovers)
+        foreach (var media in pendingMedia)
         {
-            if (File.Exists(cover.FinalPath))
+            if (File.Exists(media.FinalPath))
             {
-                File.Replace(cover.StagingPath, cover.FinalPath, null);
+                File.Replace(media.StagingPath, media.FinalPath, null);
             }
             else
             {
-                File.Move(cover.StagingPath, cover.FinalPath);
+                File.Move(media.StagingPath, media.FinalPath);
             }
 
-            RemoveOtherCovers(cover.FinalPath);
+            RemoveOtherMedia(media.FinalPath, media.FilePrefix);
         }
     }
 
-    private static void DiscardCovers(List<PendingCover> pendingCovers)
+    private static void DiscardMedia(List<PendingMedia> pendingMedia)
     {
-        foreach (var cover in pendingCovers)
+        foreach (var media in pendingMedia)
         {
-            if (File.Exists(cover.StagingPath))
+            if (File.Exists(media.StagingPath))
             {
-                File.Delete(cover.StagingPath);
+                File.Delete(media.StagingPath);
             }
         }
     }
 
-    private static void RemoveOtherCovers(string writtenPath)
+    private static void RemoveOtherMedia(string writtenPath, string filePrefix)
     {
         var directory = Path.GetDirectoryName(writtenPath);
         if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory))
@@ -232,7 +259,7 @@ internal static class CollectorApp
         }
 
         var writtenName = Path.GetFileName(writtenPath);
-        foreach (var path in Directory.GetFiles(directory, "cover.*"))
+        foreach (var path in Directory.GetFiles(directory, filePrefix + "*"))
         {
             if (!string.Equals(Path.GetFileName(path), writtenName, StringComparison.OrdinalIgnoreCase))
             {

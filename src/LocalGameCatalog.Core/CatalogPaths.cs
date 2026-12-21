@@ -7,6 +7,16 @@ namespace LocalGameCatalog.Core
     {
         public static string CoverRelativePath(string source, string sourceId, string extension)
         {
+            return MediaRelativePath(source, sourceId, "cover", extension);
+        }
+
+        public static string BackgroundRelativePath(string source, string sourceId, string extension)
+        {
+            return MediaRelativePath(source, sourceId, "background", extension);
+        }
+
+        private static string MediaRelativePath(string source, string sourceId, string fileName, string extension)
+        {
             if (string.IsNullOrWhiteSpace(source))
             {
                 throw new ArgumentException("Source is required.", nameof(source));
@@ -23,7 +33,7 @@ namespace LocalGameCatalog.Core
                 normalizedExtension = "jpg";
             }
 
-            return "media/" + source.ToLowerInvariant() + "/" + sourceId + "/cover." + normalizedExtension;
+            return "media/" + source.ToLowerInvariant() + "/" + sourceId + "/" + fileName + "." + normalizedExtension;
         }
 
         public static bool IsSafeRelativeCover(string? relativePath)

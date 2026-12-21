@@ -20,6 +20,7 @@ dotnet run --file src/DlsiteCollector/DlsiteCollector.cs -- --input <csv> --outp
 
 - `games.jsonl`。1 行が 1 作品です。
 - `media/dlsite/<作品ID>/cover.jpg` など。パスは JSONL があるフォルダからの相対パスです。
+- `media/dlsite/<作品ID>/background.jpg` など。1 枚目のサンプル画像（`image_samples[0]`）を保存します。サンプル画像が無い、またはカバー画像と同じ URL の場合はファイルを複製せず、カタログの `backgroundImage` にカバーと同じ相対パスを入れます。
 
 終了コード:
 
@@ -55,11 +56,11 @@ dotnet build src/LocalGameCatalog.PlaynitePlugin/LocalGameCatalog.PlaynitePlugin
 
 ## 更新で変わるもの
 
-ライブラリ更新で書き換えるのは、作品名、製品ページのリンク、カバー、開発元、発売日、ソース名（DLsite）です。
+ライブラリ更新で書き換えるのは、作品名、製品ページのリンク、カバー、背景画像、開発元、発売日、ソース名（DLsite）です。
 
 タグ、カテゴリ、お気に入り、非表示、クリア状態、ユーザースコア、プレイ時間、インストール状態、インストール先、メモはカタログから代入しません。
 
-開発元が空のレコードは、すでに付いている開発元を消しません。カバーが空、またはファイルが無い場合は、既存のカバーを残します。Playnite のインポート除外に入っている作品は取り込みません。
+開発元が空のレコードは、すでに付いている開発元を消しません。カバー・背景画像が空、またはファイルが無い場合は、既存の画像を残します。Playnite のインポート除外に入っている作品は取り込みません。
 
 同じ作品は `dlsite:` で始まる ID で照合するので、更新のたびに重複登録しません。
 

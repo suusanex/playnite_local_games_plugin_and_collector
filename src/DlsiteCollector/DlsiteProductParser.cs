@@ -14,7 +14,9 @@ internal sealed class DlsiteProduct
         string? releaseDate,
         string? imageUrl,
         string? imageExtension,
-        string productUrl)
+        string productUrl,
+        string? backgroundImageUrl = null,
+        string? backgroundImageExtension = null)
     {
         WorkNo = workNo;
         Name = name;
@@ -23,6 +25,8 @@ internal sealed class DlsiteProduct
         ReleaseDate = releaseDate;
         ImageUrl = imageUrl;
         ImageExtension = imageExtension;
+        BackgroundImageUrl = backgroundImageUrl;
+        BackgroundImageExtension = backgroundImageExtension;
         ProductUrl = productUrl;
     }
 
@@ -39,6 +43,10 @@ internal sealed class DlsiteProduct
     public string? ImageUrl { get; }
 
     public string? ImageExtension { get; }
+
+    public string? BackgroundImageUrl { get; }
+
+    public string? BackgroundImageExtension { get; }
 
     public string ProductUrl { get; }
 }
@@ -89,7 +97,23 @@ internal static class DlsiteProductParser
         if (item.TryGetProperty("image_main", out var image) && image.ValueKind == JsonValueKind.Object)
         {
             imageUrl = AbsoluteUrl(ReadString(image, "url"));
-            imageExtension = ReadString(image, "extension");
+            imageExtension = NormalizeExtension(ReadString(image, "extension"));
+        }
+
+        // 背景は1枚目のサンプル画像を優先し、無ければカバー画像を使う。
+        var backgroundImageUrl = imageUrl;
+        var backgroundImageExtension = imageExtension;
+        if (item.TryGetProperty("image_samples", out var samples)
+            && samples.ValueKind == JsonValueKind.Array
+            && samples.GetArrayLength() > 0
+            && samples[0].ValueKind == JsonValueKind.Object)
+        {
+            var firstSampleUrl = AbsoluteUrl(ReadString(samples[0], "url"));
+            if (!string.IsNullOrWhiteSpace(firstSampleUrl))
+            {
+                backgroundImageUrl = firstSampleUrl;
+                backgroundImageExtension = NormalizeExtension(ReadString(samples[0], "extension"));
+            }
         }
 
         var releaseDate = NormalizeDate(ReadString(item, "regist_date"));
@@ -101,10 +125,17 @@ internal static class DlsiteProductParser
             siteId,
             releaseDate,
             imageUrl,
-            string.IsNullOrWhiteSpace(imageExtension) ? null : imageExtension.Trim().TrimStart('.'),
-            "https://www.dlsite.com/" + siteId + "/work/=/product_id/" + requestedId + ".html");
+            imageExtension,
+            "https://www.dlsite.com/" + siteId + "/work/=/product_id/" + requestedId + ".html",
+            backgroundImageUrl,
+            backgroundImageExtension);
         return true;
         }
+    }
+
+    private static string? NormalizeExtension(string? extension)
+    {
+        return string.IsNullOrWhiteSpace(extension) ? null : extension.Trim().TrimStart('.');
     }
 
     private static string? ReadString(JsonElement element, string name)

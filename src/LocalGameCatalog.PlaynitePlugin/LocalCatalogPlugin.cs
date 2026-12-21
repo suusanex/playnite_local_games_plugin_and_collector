@@ -93,6 +93,7 @@ namespace LocalGameCatalog.PlaynitePlugin
                     var created = CreateGame(record);
                     PlayniteApi.Database.Games.Add(created);
                     ApplyCover(created, catalogPath, record.CoverImage);
+                    ApplyBackground(created, catalogPath, record.BackgroundImage);
                     PlayniteApi.Database.Games.Update(created);
                     added++;
                     yield return created;
@@ -139,6 +140,7 @@ namespace LocalGameCatalog.PlaynitePlugin
             ApplyDeveloper(game, record.Developer);
             ApplyReleaseDate(game, record.ReleaseDate);
             ApplyCover(game, catalogPath, record.CoverImage);
+            ApplyBackground(game, catalogPath, record.BackgroundImage);
         }
 
         private static void ApplyProductLink(Game game, string productUrl)
@@ -204,6 +206,16 @@ namespace LocalGameCatalog.PlaynitePlugin
 
         private void ApplyCover(Game game, string catalogPath, string? relativePath)
         {
+            ApplyImage(game, catalogPath, relativePath, game.CoverImage, value => game.CoverImage = value, "Cover");
+        }
+
+        private void ApplyBackground(Game game, string catalogPath, string? relativePath)
+        {
+            ApplyImage(game, catalogPath, relativePath, game.BackgroundImage, value => game.BackgroundImage = value, "Background");
+        }
+
+        private void ApplyImage(Game game, string catalogPath, string? relativePath, string? currentImage, Action<string> setImage, string label)
+        {
             if (relativePath == null || relativePath.Trim().Length == 0)
             {
                 return;
@@ -216,28 +228,28 @@ namespace LocalGameCatalog.PlaynitePlugin
             }
             catch (InvalidDataException exception)
             {
-                Logger.Error(exception, "Cover path is invalid for " + game.GameId);
+                Logger.Error(exception, label + " path is invalid for " + game.GameId);
                 return;
             }
 
             if (!File.Exists(fullPath))
             {
-                Logger.Warn("Cover file is missing for " + game.GameId + ": " + fullPath);
+                Logger.Warn(label + " file is missing for " + game.GameId + ": " + fullPath);
                 return;
             }
 
             if (game.Id == Guid.Empty)
             {
-                Logger.Error("Cannot store a cover before the game has an id: " + game.GameId);
+                Logger.Error("Cannot store a " + label.ToLowerInvariant() + " image before the game has an id: " + game.GameId);
                 return;
             }
 
-            if (!string.IsNullOrEmpty(game.CoverImage))
+            if (!string.IsNullOrEmpty(currentImage))
             {
-                PlayniteApi.Database.RemoveFile(game.CoverImage);
+                PlayniteApi.Database.RemoveFile(currentImage);
             }
 
-            game.CoverImage = PlayniteApi.Database.AddFile(fullPath, game.Id);
+            setImage(PlayniteApi.Database.AddFile(fullPath, game.Id));
         }
 
         private bool IsExcluded(string gameId)
