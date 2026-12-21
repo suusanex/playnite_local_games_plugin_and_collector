@@ -56,7 +56,25 @@ public class CollectorTests
         Assert.Equal("Circle", product.MakerName);
         Assert.Equal("2023-03-23", product.ReleaseDate);
         Assert.Equal("https://img.example.test/cover.jpg", product.ImageUrl);
+        Assert.Equal("https://img.example.test/cover.jpg", product.BackgroundImageUrl);
         Assert.Equal("https://www.dlsite.com/home/work/=/product_id/RJ01041722.html", product.ProductUrl);
+
+        const string withSamples = """
+            [{
+              "workno": "RJ01799631",
+              "work_name": "サンプルゲーム",
+              "site_id": "home",
+              "image_main": { "url": "//img.example.test/main.jpg", "extension": "jpg" },
+              "image_samples": [
+                { "url": "//img.example.test/smp1.png", "extension": "png" },
+                { "url": "//img.example.test/smp2.jpg", "extension": "jpg" }
+              ]
+            }]
+            """;
+        Assert.True(DlsiteProductParser.TryParse(withSamples, "RJ01799631", "maniax", out var sampled));
+        Assert.Equal("https://img.example.test/main.jpg", sampled!.ImageUrl);
+        Assert.Equal("https://img.example.test/smp1.png", sampled.BackgroundImageUrl);
+        Assert.Equal("png", sampled.BackgroundImageExtension);
 
         Assert.False(DlsiteProductParser.TryParse("<html>not json</html>", "RJ01041722", "maniax", out _));
 
@@ -167,6 +185,8 @@ public class CollectorTests
             Assert.Equal(new byte[] { 9, 9, 9 }, await File.ReadAllBytesAsync(cover));
             Assert.False(File.Exists(Path.Combine(root, "media", "dlsite", "RJ01234567", "cover.jpg")));
             Assert.False(File.Exists(Path.Combine(root, "media", "dlsite", "RJ01234567", "cover.jpg.new")));
+            Assert.False(File.Exists(Path.Combine(root, "media", "dlsite", "RJ01234567", "background.png")));
+            Assert.False(File.Exists(Path.Combine(root, "media", "dlsite", "RJ01234567", "background.png.new")));
         }
         finally
         {
@@ -174,11 +194,37 @@ public class CollectorTests
         }
     }
 
+    [Fact]
+    public async Task BackgroundImageSavesSampleSeparatelyAndReusesSameCover()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "collector-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var input = Path.Combine(root, "input.csv");
+        var output = Path.Combine(root, "games.jsonl");
+        await File.WriteAllTextAsync(input, "key\nRJ01234567\nRJ07654321\n");
+        var fetcher = new FakeFetcher();
+        fetcher.SeparateSample.Add("RJ01234567");
+
+        var code = await CollectorApp.RunAsync(new[] { "--input", input, "--output", output }, fetcher, TextWriter.Null, new StringWriter(), CancellationToken.None);
+        var loaded = CatalogJsonl.Read(output);
+
+        Assert.Equal(0, code);
+        Assert.Equal("media/dlsite/RJ01234567/cover.jpg", loaded[0].CoverImage);
+        Assert.Equal("media/dlsite/RJ01234567/background.png", loaded[0].BackgroundImage);
+        Assert.True(File.Exists(Path.Combine(root, "media", "dlsite", "RJ01234567", "cover.jpg")));
+        Assert.True(File.Exists(Path.Combine(root, "media", "dlsite", "RJ01234567", "background.png")));
+        Assert.Equal("media/dlsite/RJ07654321/cover.jpg", loaded[1].CoverImage);
+        Assert.Equal("media/dlsite/RJ07654321/cover.jpg", loaded[1].BackgroundImage);
+        Assert.False(File.Exists(Path.Combine(root, "media", "dlsite", "RJ07654321", "background.jpg")));
+    }
+
     private sealed class FakeFetcher : IDlsiteFetcher
     {
         public HashSet<string> Fail { get; } = new(StringComparer.Ordinal);
 
         public HashSet<string> ThrowJson { get; } = new(StringComparer.Ordinal);
+
+        public HashSet<string> SeparateSample { get; } = new(StringComparer.Ordinal);
 
         public Task<DlsiteFetchResult> FetchAsync(string productId, CancellationToken cancellationToken)
         {
@@ -192,20 +238,28 @@ public class CollectorTests
                 return Task.FromResult(new DlsiteFetchResult { Error = "simulated failure" });
             }
 
+            var coverUrl = "https://img.example.test/" + productId + "_main.jpg";
+            var hasSample = SeparateSample.Contains(productId);
+            var backgroundUrl = hasSample ? "https://img.example.test/" + productId + "_smp1.png" : coverUrl;
+            var backgroundExtension = hasSample ? "png" : "jpg";
             var product = new DlsiteProduct(
                 productId,
                 "Title " + productId,
                 "Maker",
                 "home",
                 "2020-01-01",
-                null,
+                coverUrl,
                 "jpg",
-                "https://www.dlsite.com/home/work/=/product_id/" + productId + ".html");
+                "https://www.dlsite.com/home/work/=/product_id/" + productId + ".html",
+                backgroundUrl,
+                backgroundExtension);
             return Task.FromResult(new DlsiteFetchResult
             {
                 Product = product,
                 CoverBytes = new byte[] { 1, 2, 3 },
-                CoverExtension = "jpg"
+                CoverExtension = "jpg",
+                BackgroundBytes = hasSample ? new byte[] { 4, 5, 6 } : new byte[] { 1, 2, 3 },
+                BackgroundExtension = backgroundExtension
             });
         }
     }

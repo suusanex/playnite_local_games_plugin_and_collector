@@ -21,6 +21,8 @@ namespace LocalGameCatalog.Core
 
         public string CoverImage { get; set; } = "";
 
+        public string BackgroundImage { get; set; } = "";
+
         public string? Developer { get; set; }
 
         public string? ReleaseDate { get; set; }

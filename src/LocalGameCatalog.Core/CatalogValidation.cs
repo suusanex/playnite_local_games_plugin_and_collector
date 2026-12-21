@@ -57,6 +57,11 @@ namespace LocalGameCatalog.Core
                 throw new CatalogValidationException("CoverImage must be empty or a safe relative path.");
             }
 
+            if (!CatalogPaths.IsSafeRelativeCover(game.BackgroundImage))
+            {
+                throw new CatalogValidationException("BackgroundImage must be empty or a safe relative path.");
+            }
+
             if (game.ReleaseDate != null && game.ReleaseDate.Length > 0 && !IsReleaseDate(game.ReleaseDate))
             {
                 throw new CatalogValidationException("ReleaseDate must be yyyy-MM-dd.");
