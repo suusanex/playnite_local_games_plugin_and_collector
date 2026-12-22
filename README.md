@@ -32,25 +32,38 @@ dotnet run --file src/DlsiteCollector/DlsiteCollector.cs -- --input <csv> --outp
 
 再実行しても ID は `dlsite:` に作品 ID を付けたままです。作品 ID の英字だけを大文字にそろえ、数字は変えません。
 
-## Playnite へ入れる
+## Playnite へ入れる（ビルドと差し替え）
 
-1. Playnite を終了します。
-2. プラグインをビルドします。
+### スクリプトで Release ビルドして差し替える（推奨）
+
+Playnite を起動したままでも実行できます。読み込み中の DLL は同一ボリューム上の `%APPDATA%\Playnite\Extensions-old\`（`Extensions` の外）へ移動して退避し、Release publish した 4 ファイルを配置します。
 
 ```text
-dotnet build src/LocalGameCatalog.PlaynitePlugin/LocalGameCatalog.PlaynitePlugin.csproj
+dotnet run --file scripts/DeployPlaynitePlugin.cs
 ```
 
-3. `src/LocalGameCatalog.PlaynitePlugin/bin/Debug` から次のファイルを `%APPDATA%\Playnite\Extensions\LocalGameCatalog` へコピーします。
+リポジトリ外から実行する場合や、インストール先を変えたい場合はオプションを指定できます。
+
+```text
+dotnet run --file scripts/DeployPlaynitePlugin.cs -- --repo <リポジトリルート> --dest <Extensions\LocalGameCatalog のパス>
+```
+
+実行後に Playnite を再起動すると、新しいプラグインが読み込まれます。退避した旧 DLL は、Playnite 終了後にロックが外れたタイミングで次回実行時に削除されます。
+
+### 初回設定と手動配置
+
+初回は Playnite を起動し、アドオンの拡張機能設定で Local Game Catalog を開き、「カタログ JSONL のパス」に `games.jsonl` のフルパスを入力して閉じ、ライブラリを更新します。
+
+手動で配置する場合は、Playnite を終了してからビルドし、出力先の 4 ファイルを `%APPDATA%\Playnite\Extensions\LocalGameCatalog` へコピーしてください。
+
+```text
+dotnet publish src/LocalGameCatalog.PlaynitePlugin/LocalGameCatalog.PlaynitePlugin.csproj -c Release -o <出力先>
+```
 
 - `extension.yaml`
 - `icon.png`
 - `LocalGameCatalog.PlaynitePlugin.dll`
 - `LocalGameCatalog.Core.dll`
-
-4. Playnite を起動します。
-5. アドオンの拡張機能設定で Local Game Catalog を開き、「カタログ JSONL のパス」に `games.jsonl` のフルパスを入力して閉じます。
-6. ライブラリを更新します。
 
 失敗したときは `%APPDATA%\Playnite\extensions.log` を見ます。カタログパスが空、ファイルが読めない、カバーが無い、カバーの保存に失敗したときは、ここに英語のメッセージが出ます。
 
@@ -78,8 +91,9 @@ dotnet build src/LocalGameCatalog.PlaynitePlugin/LocalGameCatalog.PlaynitePlugin
 
 ### ビルドと単体テスト
 
-- `dotnet test tests/LocalGameCatalog.Tests/LocalGameCatalog.Tests.csproj`: 17 成功、0 失敗。
+- `dotnet test tests/LocalGameCatalog.Tests/LocalGameCatalog.Tests.csproj`: 18 成功、0 失敗。
 - プラグインプロジェクトは、インストール済み Playnite SDK 6.18 に対して警告 0 でビルドできた。
+- `dotnet run --file scripts/DeployPlaynitePlugin.cs`: Playnite 起動中のまま Release publish と差し替えが終了コード 0 で成功し、旧 DLL が `%APPDATA%\Playnite\Extensions-old\` へ退避されたことを確認した。
 - SDK は .NET SDK 11.0.100-rc.1 です。NETSDK1057 のプレビュー利用メッセージが出ます。
 
 ### 実データ
