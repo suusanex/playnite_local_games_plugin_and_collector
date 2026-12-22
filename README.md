@@ -1,36 +1,100 @@
-# ローカルゲームカタログ
+# ローカルゲームカタログ（Playnite 統合管理・AI パーソナルデータ連携）
 
-DLsite の作品 ID が入った CSV から共通の JSONL カタログとカバー画像を作り、Playnite のライブラリに表示します。タグ、お気に入り、クリア状態、評価は Playnite 側に残り、カタログの再生成やライブラリ更新では上書きしません。
+DLsite や DMM / FANZA など複数ストアで購入した同人作品（ゲーム・CG集・漫画・ボイス等）を、1 つの Playnite ライブラリで横断管理し、Playnite を正本として購入元ストア情報を含まない AI 向けパーソナルデータ CSV を書き出すためのツールとプラグインです。
+
+移行後の評価・お気に入り・カテゴリ・タグ・インストール先などの正本は **Playnite** に置きます。通常のライブラリ更新や差分追加では、ユーザーが Playnite 上で更新した状態（評価の消去やタグ削除を含む）を上書きしません。
 
 ## 前提
 
-- .NET SDK 10 以降。collector は File-based App です。
-- Playnite 10。この環境でのビルド確認は Playnite 10.63 に同梱の SDK 6.18 です。
-- 入力 CSV は UTF-8 で、先頭行に `key` 列があります。`key` は `RJ01234567` のような DLsite 作品 ID です。分類や評価の列は取り込みません。
+- .NET SDK 10 以降（collector およびデプロイスクリプトは File-based apps。複数ファイル構成の `DlsiteCollector.cs` は .NET 11 SDK 以降を使用）。
+- Playnite 10（この環境でのビルド確認はインストール済みの `Playnite.SDK.dll` 6.20）。
+- 入力 CSV は UTF-8（BOM あり／なし両対応）。
 
-## カタログを作る
+## 対象範囲と非対象
+
+### 対象
+
+- DLsite・DMM / FANZA・その他ストア（`booth` 等）のゲームおよび電子データ（CG集・漫画・ボイス等）の単一リスト管理（`source` + `sourceId` の安定 ID で識別）
+- 初回移行 CSV による購入日（`Added`）・5 段階評価（`UserScore`）・お気に入り（`Favorite`）・カテゴリ・タグ・インストール先の引き継ぎ（PR #2 で登録済みの既存作品への補完を含む）
+- 差分 CSV + `--merge` による日常の新規購入作品追加
+- カバー画像および 1 枚目のサンプル画像（無い場合や同一 URL の場合はカバー画像を共用）の背景表示
+- 既存の `Product page` リンクによるストアページ起動と、インストール済み作品の `インストール先フォルダを開く` 操作
+- 購入元ストア情報を含まない AI 向けパーソナルデータ CSV の書き出し（Playnite → CSV の一方向）
+
+### 非対象
+
+- ストアへのログイン、購入履歴の自動スクレイピング
+- ゲーム・電子データ本体のダウンロード、インストール、起動
+- ゲーム・CG集・漫画の内容閲覧機能
+- AI パーソナルデータ CSV から Playnite への継続的な逆同期（評価の正本は Playnite）
+- `Game.Icon` の個別生成（カバー画像の二重保存を避けるため非対応）
+
+## 運用フロー全体
+
+1. **初回移行 CSV の準備（利用者作業）**:
+   - **DLsite**: 購入履歴・評価済み作品一覧・既存のローカル購入記録から、作品 ID（`RJ...` / `VJ...` / `BJ...`）・購入日・5 段階評価（未評価は空欄）・お気に入り・種別（`ゲーム` / `CG集` / `漫画` 等）を CSV にまとめます。
+   - **DMM / FANZA**: 購入履歴画面（FANZA 同人 購入済み作品 / DMM GAMES ライブラリ / DMM ブックス購入履歴）または購入確認メールから、作品 ID（`d_...` 等）または商品 URL・購入日・種別・任意の初期評価／お気に入りを同じ CSV にまとめます。
+   - **その他ストア（BOOTH 等）**: `source`・`key`・`title`・`product_url`・`purchase_date` などを同じ CSV にまとめます。ローカル画像があれば `cover_image` / `background_image` にパスを指定できます。
+2. **カタログ生成**: `DlsiteCollector.cs` を実行し、`games.jsonl` と `media/` を生成します（公開ページから客観メタデータと画像を補完します）。
+3. **初回移行データの Playnite 反映**: Playnite のメインメニュー → **Local Game Catalog** → **初回移行データを反映（既存作品の購入日・未設定評価等を補完）** を 1 回だけ実行します。
+4. **日常の新規追加**: 新しく購入した作品の行だけを書いた差分 CSV を作成し、`--merge` 付きで `DlsiteCollector.cs` を実行した後、Playnite の通常の **ライブラリを更新** を実行します。
+5. **日常の評価・整理・参照**: Playnite 上で購入順（追加日）の並び替え、評価・お気に入り・カテゴリ・タグ編集、既存 `Product page` リンクでのブラウザ起動、右クリックメニュー **インストール先フォルダを開く** を行います。
+6. **AI パーソナルデータ CSV の書き出し**: Playnite のメインメニュー → **Local Game Catalog** → **AI パーソナルデータ CSV を書き出す** を実行します。
+
+## 入力 CSV の列仕様
+
+ID 列は `key`（無い場合は `source_id` / `dlsite_id` / `work_code` のいずれか 1 つ）が必須です。その他の列はすべて任意です（大文字・小文字を区別しません）。
+
+| 列名（別名） | 用途・形式 |
+| --- | --- |
+| `source` | ストア識別子。`dlsite`、`dmm`（`fanza` は `dmm` に正規化）、`booth` 等の小文字英数字。省略時は `product_url` のホストから推定し、既定は `dlsite`。 |
+| `key`（`source_id` / `dlsite_id` / `work_code`） | ストア内の作品 ID。DLsite は英字のみ大文字化（例: `RJ01041722`）。DMM は小文字化（例: `d_833343` / `silkysall_0047`、`product_url` に `cid` 等があれば空欄も可）。 |
+| `purchase_date`（`purchased_at`） | 購入日。`yyyy-MM-dd`、`yyyy/MM/dd`、時刻付き、ISO-8601 を受理し、Playnite の `Added` に反映。 |
+| `rating`（`stars`） | 5 段階評価（`1`〜`5`）。Playnite の `UserScore`（0〜100）へ線形写像（`★1=20, ★2=40, ★3=60, ★4=80, ★5=100`）。空欄は未評価（`null`）。 |
+| `user_score` | `0`〜`100` の直接指定。`rating` と同時指定して値が食い違う場合は行エラー。 |
+| `favorite` | `true` / `1` / `yes` または `false` / `0` / `no`。空欄は未指定。 |
+| `categories`（`work_type`） | `;` 区切りのカテゴリ名（例: `ゲーム;特選`、`CG集`、`漫画`）。単独の `-` は無視。 |
+| `tags` | `;` 区切りのタグ名。 |
+| `install_directory` | インストール済み作品のフォルダパス（指定時は `IsInstalled = true` も設定）。 |
+| `title`（`official_title`） | 手動／フォールバック時の作品名。 |
+| `product_url`（`url`） | `http(s)` の製品 URL。`dlsite` / `dmm` 以外では必須。`dlsite` / `dmm` でも公開ページ取得に失敗した場合、`title` と両方揃っていれば CSV 情報でフォールバック可能。 |
+| `developer`（`circle_name`） | 手動／フォールバック時のサークル・開発元名。 |
+| `release_date` | 手動／フォールバック時の発売日（`yyyy-MM-dd` または `yyyy/MM/dd`）。 |
+| `cover_image` / `background_image` | 手動／フォールバック時のローカル画像ファイルパス。存在すれば `media/<source>/<sourceId>/` へ配置。 |
+
+> **購入元ストア情報の扱い**: Playnite 上でのストア識別には組み込みの **Source**（`DLsite` / `DMM` 等）を使用してください。ストア固有のメモや URL は **Links** または **Notes** に置き、カテゴリ・タグには購入元が判別できる独自略称等を含めないでください（AI パーソナルデータ出力では `Notes`・`Links`・`Source` を構造的に除外し、既知のストア名・ドメイン・作品 ID・URL を含むカテゴリ／タグも自動除外します）。
+
+## カタログを作る・差分を追加する
+
+### 初回一括生成
 
 ```text
-dotnet run --file src/DlsiteCollector/DlsiteCollector.cs -- --input <csv> --output <フォルダ>\games.jsonl
+dotnet run --file src/DlsiteCollector/DlsiteCollector.cs -- --input <migration.csv> --output <フォルダ>\games.jsonl
 ```
 
-`--input` と `--output` は必須です。個人の CSV パスはコードに入っていません。
+### 日常の差分追加（`--merge`）
+
+新規購入行だけを書いた CSV を渡して `--merge` を付けます。既存 `games.jsonl` に含まれる他作品は順序を保って維持され、取得失敗時も前回成功レコードが残ります。また、差分 CSV 側で初回移行の任意列が空欄の場合、既存レコードに保存済みの初回移行項目は消えません。
+
+```text
+dotnet run --file src/DlsiteCollector/DlsiteCollector.cs -- --input <delta.csv> --output <フォルダ>\games.jsonl --merge
+```
 
 生成されるもの:
 
-- `games.jsonl`。1 行が 1 作品です。
-- `media/dlsite/<作品ID>/cover.jpg` など。パスは JSONL があるフォルダからの相対パスです。
-- `media/dlsite/<作品ID>/background.jpg` など。1 枚目のサンプル画像（`image_samples[0]`）を保存します。サンプル画像が無い、またはカバー画像と同じ URL の場合はファイルを複製せず、カタログの `backgroundImage` にカバーと同じ相対パスを入れます。
+- `games.jsonl`（`schemaVersion: 1` 互換。追加の `purchaseDate`・`initialUserScore`・`initialFavorite`・`initialCategories`・`initialTags`・`initialInstallDirectory` は任意項目）。
+- `media/<source>/<sourceId>/cover.<ext>`
+- `media/<source>/<sourceId>/background.<ext>`（1 枚目のサンプル画像。無い場合やカバー画像と同一 URL の場合はファイルを複製せず、カタログの `backgroundImage` にカバーと同じ相対パスを入れます）。
 
 終了コード:
 
-- 0: すべての行が成功した。
-- 1: 一部の行または取得が失敗した。成功した作品は書き出してある。標準エラーに作品 ID、または行番号が出る。
-- 2: CSV が読めない、`key` 列がない、正規化後の作品 ID が重複している、既存カタログが壊れている、または書き込みに失敗した。この場合は既存の `games.jsonl` を置き換えない。
+- `0`: すべての行が成功した。
+- `1`: 一部の行または取得が失敗した。成功した作品と前回成功レコードは書き出してある。標準エラーに行番号または作品 ID が出る。
+- `2`: CSV が読めない、ID 列が不足／曖昧、正規化後の `source:sourceId` が重複している、既存カタログが壊れている、または書き込みに失敗した。この場合は既存の `games.jsonl` を置き換えない。
 
-作品 ID ではない `key` はその行だけ失敗し、他の成功分は残します。取得に失敗した作品は、同じ ID の前回成功レコードとカバーを残します。CSV から消した ID は新しい JSONL には出ません。すでに Playnite へ入っているゲームは、ここでは削除しません。
+## 複数ストアで同一作品を購入した場合
 
-再実行しても ID は `dlsite:` に作品 ID を付けたままです。作品 ID の英字だけを大文字にそろえ、数字は変えません。
+誤統合（別エディション・続編・媒体違い）を防ぐため、タイトルによるあいまい自動統合は行わず、`dlsite:RJ...` と `dmm:d_...` を独立した ID として保持します。片方を一覧や AI データから除外したい場合は、移行 CSV から省くか、Playnite 上で **非表示（Hidden）** または **インポート除外（ImportExclusions）** に設定してください。どちらも再更新で維持され、非表示作品は AI パーソナルデータ CSV からも除外されます。
 
 ## Playnite へ入れる（ビルドと差し替え）
 
@@ -48,62 +112,82 @@ dotnet run --file scripts/DeployPlaynitePlugin.cs
 dotnet run --file scripts/DeployPlaynitePlugin.cs -- --repo <リポジトリルート> --dest <Extensions\LocalGameCatalog のパス>
 ```
 
-実行後に Playnite を再起動すると、新しいプラグインが読み込まれます。退避した旧 DLL は、Playnite 終了後にロックが外れたタイミングで次回実行時に削除されます。
+> **重要（`CloseToTray` 環境の注意）**: Playnite の設定で `"CloseToTray": true` になっている場合、ウィンドウの `×` ボタンではプロセスが終了せず新しいプラグインが読み込まれません。差し替え後はトレイアイコンの右クリックまたはメニューから **「終了」** で完全に終了してから再起動してください。
 
 ### 初回設定と手動配置
 
-初回は Playnite を起動し、アドオンの拡張機能設定で Local Game Catalog を開き、「カタログ JSONL のパス」に `games.jsonl` のフルパスを入力して閉じ、ライブラリを更新します。
+Playnite のアドオン設定で **Local Game Catalog** を開き、次を設定します。
 
-手動で配置する場合は、Playnite を終了してからビルドし、出力先の 4 ファイルを `%APPDATA%\Playnite\Extensions\LocalGameCatalog` へコピーしてください。
+- **カタログ JSONL のパス**: `games.jsonl` のフルパス（必須）
+- **AI パーソナルデータ CSV の出力パス**: 任意（空欄の場合は書き出し実行時に保存ダイアログを表示）
+
+手動配置する場合は Playnite を終了してから以下を実行し、出力先の 4 ファイル（`extension.yaml`、`icon.png`、`LocalGameCatalog.PlaynitePlugin.dll`、`LocalGameCatalog.Core.dll`）を `%APPDATA%\Playnite\Extensions\LocalGameCatalog` へコピーしてください。
 
 ```text
 dotnet publish src/LocalGameCatalog.PlaynitePlugin/LocalGameCatalog.PlaynitePlugin.csproj -c Release -o <出力先>
 ```
 
-- `extension.yaml`
-- `icon.png`
-- `LocalGameCatalog.PlaynitePlugin.dll`
-- `LocalGameCatalog.Core.dll`
+ログは `%APPDATA%\Playnite\extensions.log` に出力されます。
 
-失敗したときは `%APPDATA%\Playnite\extensions.log` を見ます。カタログパスが空、ファイルが読めない、カバーが無い、カバーの保存に失敗したときは、ここに英語のメッセージが出ます。
+### PR #2 テストデータの片付け
 
-## 更新で変わるもの
+PR #2 の動作確認で作成したテスト用 `catalog/`（例: `RJ01041722` のみ入ったテストカタログ）や Playnite 上のテスト作品が不要な場合は、初回移行前に Playnite 上からテスト作品を削除し、テスト用 `catalog/` を本番用カタログで置き換えるか削除してください。なお、すでに Playnite に登録済みの作品を残したままでも、**初回移行データを反映** メニューを実行すれば購入日・未設定評価・未設定お気に入り・不足分のカテゴリ／タグ・空欄のインストール先を安全に補完できます。
 
-ライブラリ更新で書き換えるのは、作品名、製品ページのリンク、カバー、背景画像、開発元、発売日、ソース名（DLsite）です。
+## 更新で変わるもの・保護されるもの
 
-タグ、カテゴリ、お気に入り、非表示、クリア状態、ユーザースコア、プレイ時間、インストール状態、インストール先、メモはカタログから代入しません。
+### 通常の「ライブラリを更新」（`ImportGames`）
 
-開発元が空のレコードは、すでに付いている開発元を消しません。カバー・背景画像が空、またはファイルが無い場合は、既存の画像を残します。Playnite のインポート除外に入っている作品は取り込みません。
+- **新規登録作品**: 客観メタデータに加え、`purchaseDate`（`Added`）・`initialUserScore`・`initialFavorite`・`initialCategories`・`initialTags`・`initialInstallDirectory`（および `IsInstalled = true`）を反映します。
+- **既存作品**: 作品名、製品ページのリンク（`Product page`）、カバー画像、背景画像、開発元、発売日、ソース名（`DLsite` / `DMM` / `FANZA` / `BOOTH` 等）のみを更新します。
+- **上書きしないユーザー状態**: 追加日（`Added`）、評価（`UserScore`）、お気に入り（`Favorite`）、カテゴリ、タグ、非表示（`Hidden`）、クリア状態、プレイ時間、インストール状態、インストール先（`InstallDirectory`）、メモ（`Notes`）。移行後に評価を未評価に戻した場合やお気に入りを外した場合、タグ／カテゴリを消した場合でも、再取り込みで元に戻ることはありません。
 
-同じ作品は `dlsite:` で始まる ID で照合するので、更新のたびに重複登録しません。
+### 明示メニュー「初回移行データを反映」（1 回限り）
 
-## 制限
+確認ダイアログで **はい** を選んだ場合だけ実行されます。未登録作品の追加に加え、すでに登録済みの作品へ次を補完します。
 
-- DLsite へのログインや購入履歴の同期はしません。公開されている `product.json` だけを使います。
-- ゲームのダウンロード、インストール、起動はしません。
-- カタログから消えた作品を Playnite から自動では削除しません。不要なゲームは Playnite 上で削除してください。
-- CSV の分類、評価、メモは取り込みません。
-- 2 つ目以降のストアには対応しません。
+- 有効な `purchaseDate` があれば `Added` を購入日で更新
+- `UserScore` が未設定（`null`）のときだけ `initialUserScore` を設定
+- `Favorite` が `false` かつ `initialFavorite == true` のときだけ `true` を設定
+- `initialCategories` / `initialTags` は既存を消さず未登録分だけマージ
+- `InstallDirectory` が空欄のときだけ `initialInstallDirectory` と `IsInstalled = true` を設定
+
+### 個別作品の操作
+
+- **ストアページを開く**: 既存の `Product page` リンク（`Links`）から Web ブラウザで開きます。
+- **インストール先フォルダを開く**: `InstallDirectory` が設定されている作品を 1 件選択して右クリックすると表示され、存在確認の上でエクスプローラーを開きます。
+
+## AI パーソナルデータ CSV の書き出し
+
+Playnite のメインメニュー → **Local Game Catalog** → **AI パーソナルデータ CSV を書き出す** から出力します。
+
+- 出力対象: `Local Game Catalog` 管理下の作品のうち、非表示（`Hidden`）でない作品。
+- 形式: UTF-8（BOM なし）、LF、RFC 4180、`.tmp` 経由のアトミック置換。
+- 並び順: `added_date` 昇順（空欄は末尾）→ `title` → `developer`。
+- 出力列（9 列固定）:
+
+```text
+title,developer,release_date,added_date,user_score,favorite,completion_status,categories,tags
+```
+
+- 除外されるもの: `Source`、`SourceId`、`GameId`、`PluginId`、`Links`（製品 URL）、`InstallDirectory`、`CoverImage`、`BackgroundImage`、`Icon`、`Notes`、`Playtime`、`LastActivity`、および URL・ストア作品 ID（`RJ`/`VJ`/`BJ` + 数字、`d_` + 数字）・`dlsite`/`dmm`/`fanza`/`booth`（全角 ASCII 含む）・登録済み `GameSource.Name` を含むカテゴリ／タグ。
 
 ## 確認結果
 
-ビルドと単体テスト、実データの収集、Playnite 上の表示は別々に記録します。
+ビルド・単体／統合テスト、公開データでの実 HTTP スモーク、プラグイン配置、および実稼働 Playnite ライブラリの状態を分けて記録します。
 
-### ビルドと単体テスト
+### ビルド・テスト・発行
 
-- `dotnet test tests/LocalGameCatalog.Tests/LocalGameCatalog.Tests.csproj`: 18 成功、0 失敗。
-- プラグインプロジェクトは、インストール済み Playnite SDK 6.18 に対して警告 0 でビルドできた。
-- `dotnet run --file scripts/DeployPlaynitePlugin.cs`: Playnite 起動中のまま Release publish と差し替えが終了コード 0 で成功し、旧 DLL が `%APPDATA%\Playnite\Extensions-old\` へ退避されたことを確認した。
-- SDK は .NET SDK 11.0.100-rc.1 です。NETSDK1057 のプレビュー利用メッセージが出ます。
+- `dotnet test tests/LocalGameCatalog.Tests/LocalGameCatalog.Tests.csproj --nologo`: 24 成功、0 失敗、0 スキップ（`LocalGameCatalog.Core`、DMM パーサ／マルチストア＋`--merge`、および実 `Playnite.SDK.dll` に対する `LocalCatalogPlugin` 統合テストを含む）。
+- `dotnet build src/LocalGameCatalog.PlaynitePlugin/LocalGameCatalog.PlaynitePlugin.csproj --nologo`: 警告 0、エラー 0。
+- `dotnet publish src/DlsiteCollector/DlsiteCollector.cs`: 成功。
+- `dotnet run --file scripts/DeployPlaynitePlugin.cs`: 成功し、Release ビルド 4 ファイルを `%APPDATA%\Playnite\Extensions\LocalGameCatalog` へ配置（詳細は下記実機確認欄）。
 
-### 実データ
+### 公開データでの実 HTTP マルチストアスモーク
 
-- 公開 ID `RJ01041722`、存在しない ID、作品 ID ではない `key` の 3 行で collector を実行した。成功 1、失敗 2、終了コード 1。成功した作品の JSONL とカバーファイルを確認した。
-- 指定の 176 行 CSV では成功 173、失敗 3、終了コード 1。失敗は作品 ID ではない `key` で、行番号は 7、33、50。カバーは 173 件、欠けは 0 件。
-- 同じ CSV をもう一度実行した。終了コードは 1、成功 173、失敗 3。カタログの ID 集合は再実行の前後で同じ 173 件だった。
+- 初回 CSV（`dlsite,RJ01041722` + `dmm,silkysall_0047`）で `succeeded=2 failed=0`（終了コード `0`）。`RJ01041722` はサンプル無しのカバー共用、`silkysall_0047` はタイトル・開発元・発売日・カバー・1 枚目サンプル背景の個別保存を確認。
+- 差分 CSV（`dlsite,RJ01799631`）で `--merge` を実行し、`succeeded=1 failed=0`（終了コード `0`）。既存 2 件を保持したまま 3 件目が追記され、`RJ01799631` のカバー・1 枚目サンプル背景の個別保存を確認。検証用の一時出力は削除済み。
 
-### Playnite
+### Playnite 実稼働ライブラリ
 
-普段使っているライブラリ `%APPDATA%\Playnite\library` は変更していません。
-
-Playnite 10.63 がすでに起動していたため、別プロセスでの確認はできませんでした。`--userdatadir` を付けた起動も、実行ファイル名を変えた起動も、`Application already running, shutting down.` と記録して終了しました。単一インスタンスの制限です。タイトル、カバー、製品リンク、タグの維持、重複の有無は、Playnite を終了してから上の手順で確認してください。プラグインのビルド自体は、同じ SDK に対して成功しています。
+- PR #2 までに公開テスト ID（`RJ01041722`）でのタイトル・カバー・背景・開発元・発売日・`Product page` リンク・タグ維持・再更新重複なし、および Playnite 起動中の `DeployPlaynitePlugin.cs` 差し替えが実機確認済み。
+- 今回の自動検証では `%APPDATA%\Playnite\library` は変更していません。更新後のプラグイン再起動後の初回移行（私的 CSV の準備と **初回移行データを反映** 実行）、テスト作品（`RJ01041722`）の片付け、実インストール作品のフォルダ起動確認、および実データでの AI パーソナルデータ CSV 書き出し確認は上記手順で実施してください。
