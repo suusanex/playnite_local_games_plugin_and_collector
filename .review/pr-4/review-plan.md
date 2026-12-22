@@ -133,12 +133,12 @@ implementation_intent:
 
 ### Git Result
 
-- Git outcome: Pending（commit / push 完了後に更新）
+- Git outcome: COMMITTED_AND_PUSHED
 - Git操作の可否と根拠: 利用者指示による Issue #3 解決・`$pr-review-remediation` 実行。push 先と PR head repository / branch が一致することを確認済み
-- Commit: Pending
+- Commit: 58d7c427a7a3191993bf89ad0e49a28fa977259a
 - Remote PR head before commit / push: b70f51f05c24dafdc0f835ce3903312a1ed13818
 - Verified push destination repository / branch: suusanex/playnite_local_games_plugin_and_collector / openclaw/issue-3
-- Remote PR head repository / branch / OID after push: Pending
+- Remote PR head repository / branch / OID after push: suusanex/playnite_local_games_plugin_and_collector / openclaw/issue-3 / 58d7c427a7a3191993bf89ad0e49a28fa977259a（push 後に一致確認。この記録更新 commit は次段で同 branch へ push）
 - Unrelated local changes excluded: `.review/pr-4/review-context.json`, `.review/pr-4/review-context.md`, `.review/pr-4/pr-diff.patch`, `.tmp-read/`
 
 ## Uncollected / Unverified
