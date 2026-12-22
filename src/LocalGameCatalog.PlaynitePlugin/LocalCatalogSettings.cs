@@ -8,6 +8,7 @@ namespace LocalGameCatalog.PlaynitePlugin
     public sealed class LocalCatalogSettings : INotifyPropertyChanged
     {
         private string catalogPath = "";
+        private string personalDataExportPath = "";
 
         public string CatalogPath
         {
@@ -22,6 +23,22 @@ namespace LocalGameCatalog.PlaynitePlugin
 
                 catalogPath = next;
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CatalogPath)));
+            }
+        }
+
+        public string PersonalDataExportPath
+        {
+            get => personalDataExportPath;
+            set
+            {
+                var next = value ?? "";
+                if (personalDataExportPath == next)
+                {
+                    return;
+                }
+
+                personalDataExportPath = next;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PersonalDataExportPath)));
             }
         }
 
@@ -43,7 +60,11 @@ namespace LocalGameCatalog.PlaynitePlugin
 
         public void BeginEdit()
         {
-            editingClone = new LocalCatalogSettings { CatalogPath = Settings.CatalogPath };
+            editingClone = new LocalCatalogSettings
+            {
+                CatalogPath = Settings.CatalogPath,
+                PersonalDataExportPath = Settings.PersonalDataExportPath
+            };
         }
 
         public void CancelEdit()
@@ -51,6 +72,7 @@ namespace LocalGameCatalog.PlaynitePlugin
             if (editingClone != null)
             {
                 Settings.CatalogPath = editingClone.CatalogPath;
+                Settings.PersonalDataExportPath = editingClone.PersonalDataExportPath;
             }
         }
 

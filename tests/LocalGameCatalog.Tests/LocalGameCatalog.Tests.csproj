@@ -1,24 +1,44 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
     <RootNamespace>LocalGameCatalog.Tests</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Using Include="System" />
+    <Using Include="System.Collections.Generic" />
+    <Using Include="System.IO" />
+    <Using Include="System.Linq" />
+    <Using Include="System.Net.Http" />
+    <Using Include="System.Threading" />
+    <Using Include="System.Threading.Tasks" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
   <ItemGroup>
+    <Reference Include="Playnite.SDK">
+      <HintPath>$(LOCALAPPDATA)\Playnite\Playnite.SDK.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\src\LocalGameCatalog.Core\LocalGameCatalog.Core.csproj" />
+    <ProjectReference Include="..\..\src\LocalGameCatalog.PlaynitePlugin\LocalGameCatalog.PlaynitePlugin.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\..\src\DlsiteCollector\DlsiteIds.cs" />
+    <Compile Include="..\..\src\DlsiteCollector\DmmIds.cs" />
     <Compile Include="..\..\src\DlsiteCollector\CsvKeys.cs" />
     <Compile Include="..\..\src\DlsiteCollector\DlsiteProductParser.cs" />
     <Compile Include="..\..\src\DlsiteCollector\DlsiteHttpFetcher.cs" />
+    <Compile Include="..\..\src\DlsiteCollector\DmmProductParser.cs" />
+    <Compile Include="..\..\src\DlsiteCollector\DmmHttpFetcher.cs" />
     <Compile Include="..\..\src\DlsiteCollector\CollectorApp.cs" />
   </ItemGroup>
 </Project>
