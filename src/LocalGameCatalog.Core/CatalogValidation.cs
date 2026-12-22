@@ -66,6 +66,54 @@ namespace LocalGameCatalog.Core
             {
                 throw new CatalogValidationException("ReleaseDate must be yyyy-MM-dd.");
             }
+
+            if (game.PurchaseDate != null && game.PurchaseDate.Length > 0 && !CatalogDates.TryParsePurchaseDate(game.PurchaseDate, out _))
+            {
+                throw new CatalogValidationException("PurchaseDate must be yyyy-MM-dd or yyyy-MM-ddTHH:mm:ss.");
+            }
+
+            if (game.InitialUserScore.HasValue && (game.InitialUserScore.Value < 0 || game.InitialUserScore.Value > 100))
+            {
+                throw new CatalogValidationException("InitialUserScore must be between 0 and 100.");
+            }
+
+            EnsureValidLabelList(game.InitialCategories, "InitialCategories");
+            EnsureValidLabelList(game.InitialTags, "InitialTags");
+
+            if (game.InitialInstallDirectory != null && game.InitialInstallDirectory.Length > 0)
+            {
+                if (string.IsNullOrWhiteSpace(game.InitialInstallDirectory) || game.InitialInstallDirectory.IndexOf('\0') >= 0)
+                {
+                    throw new CatalogValidationException("InitialInstallDirectory must not be whitespace-only or contain NUL characters.");
+                }
+            }
+        }
+
+        private static void EnsureValidLabelList(IReadOnlyList<string>? labels, string fieldName)
+        {
+            if (labels == null)
+            {
+                throw new CatalogValidationException(fieldName + " must not be null.");
+            }
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var label in labels)
+            {
+                if (label == null || string.IsNullOrWhiteSpace(label))
+                {
+                    throw new CatalogValidationException(fieldName + " must not contain empty labels.");
+                }
+
+                if (!string.Equals(label, label.Trim(), StringComparison.Ordinal))
+                {
+                    throw new CatalogValidationException(fieldName + " labels must be trimmed.");
+                }
+
+                if (!seen.Add(label))
+                {
+                    throw new CatalogValidationException(fieldName + " contains duplicate label: " + label);
+                }
+            }
         }
 
         public static void EnsureUniqueIds(IEnumerable<CatalogGame> games)
@@ -110,10 +158,17 @@ namespace LocalGameCatalog.Core
                 return false;
             }
 
+            if (sourceId == "." || sourceId == ".." || sourceId.EndsWith(".", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
             for (var i = 0; i < sourceId.Length; i++)
             {
                 var ch = sourceId[i];
-                if (ch == ':' || ch == '/' || ch == '\\' || char.IsWhiteSpace(ch))
+                if (ch == ':' || ch == '/' || ch == '\\' || ch == '*' || ch == '?' || ch == '"'
+                    || ch == '<' || ch == '>' || ch == '|'
+                    || char.IsWhiteSpace(ch) || char.IsControl(ch))
                 {
                     return false;
                 }

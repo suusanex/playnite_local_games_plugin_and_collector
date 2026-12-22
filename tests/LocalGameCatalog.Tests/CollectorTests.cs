@@ -218,6 +218,225 @@ public class CollectorTests
         Assert.False(File.Exists(Path.Combine(root, "media", "dlsite", "RJ07654321", "background.jpg")));
     }
 
+    [Fact]
+    public void DmmIdsAndProductParserHandleDoujinAndDlsoftShapes()
+    {
+        Assert.True(DmmIds.TryNormalize(" D_833343 ", out var doujinId));
+        Assert.Equal("d_833343", doujinId);
+        Assert.True(DmmIds.TryExtractFromUrl("https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=d_833343/", out var fromCid));
+        Assert.Equal("d_833343", fromCid);
+        Assert.True(DmmIds.TryExtractFromUrl("https://dlsoft.dmm.com/detail/silkysall_0047/", out var fromDlsoft));
+        Assert.Equal("silkysall_0047", fromDlsoft);
+        Assert.False(DmmIds.TryNormalize("bad/id", out _));
+
+        const string doujinHtml = """
+            <html><head>
+            <script type="application/ld+json">
+            {
+              "@context": "http://schema.org",
+              "@type": "Product",
+              "name": "テスト同人漫画",
+              "image": [
+                "https://doujin-assets.dmm.co.jp/digital/comic/d_833343/d_833343pr.jpg",
+                "https://doujin-assets.dmm.co.jp/digital/comic/d_833343/d_833343pr.jpg",
+                "https://doujin-assets.dmm.co.jp/digital/comic/d_833343/d_833343jp-001.jpg"
+              ],
+              "brand": { "@type": "Brand", "name": "テストサークル" },
+              "offers": { "url": "https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=d_833343/" }
+            }
+            </script>
+            <script type="application/ld+json">//<![CDATA[
+              {"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"item":{"@id":"https://www.dmm.co.jp/dc/doujin/","name":"FANZA同人"}}]};
+            //]]></script>
+            </head><body><dt>配信開始日</dt><dd>2026/12/23 00:00</dd></body></html>
+            """;
+
+        Assert.True(DmmProductParser.TryParse(doujinHtml, "d_833343", "https://fallback.test/", out var doujin));
+        Assert.Equal("テスト同人漫画", doujin!.Name);
+        Assert.Equal("テストサークル", doujin.MakerName);
+        Assert.Equal("2026-12-23", doujin.ReleaseDate);
+        Assert.Equal("https://doujin-assets.dmm.co.jp/digital/comic/d_833343/d_833343pr.jpg", doujin.ImageUrl);
+        Assert.Equal("https://doujin-assets.dmm.co.jp/digital/comic/d_833343/d_833343jp-001.jpg", doujin.BackgroundImageUrl);
+
+        const string dlsoftHtml = """
+            <html><head>
+            <script type="application/ld+json">
+            {"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":2,"name":"PCゲームサークル","item":"https://dlsoft.dmm.com/list/?maker=12345&sort=ranking"}]}
+            </script>
+            <script type="application/ld+json">
+            {"@context":"https://schema.org/","@type":"Product","name":"テストPCゲーム","image":"https://pics.dmm.com/digital/pcgame/silkysall_0047/silkysall_0047pl.jpg","offers":{"url":"https://dlsoft.dmm.com/detail/silkysall_0047/"}}
+            </script>
+            </head><body>
+            <img src="https://pics.dmm.com/digital/pcgame/silkysall_0047/silkysall_0047jp-001.jpg" />
+            <p>配信開始日</p><span>2023/08/25 00:00</span>
+            </body></html>
+            """;
+
+        Assert.True(DmmProductParser.TryParse(dlsoftHtml, "silkysall_0047", "https://fallback.test/", out var dlsoft));
+        Assert.Equal("テストPCゲーム", dlsoft!.Name);
+        Assert.Equal("PCゲームサークル", dlsoft.MakerName);
+        Assert.Equal("2023-08-25", dlsoft.ReleaseDate);
+        Assert.Equal("https://pics.dmm.com/digital/pcgame/silkysall_0047/silkysall_0047pl.jpg", dlsoft.ImageUrl);
+        Assert.Equal("https://pics.dmm.com/digital/pcgame/silkysall_0047/silkysall_0047jp-001.jpg", dlsoft.BackgroundImageUrl);
+    }
+
+    [Fact]
+    public async Task MultiStoreMigrationAndIncrementalMergeWorkEndToEnd()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "collector-multi-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var localCover = Path.Combine(root, "booth-cover.png");
+        await File.WriteAllBytesAsync(localCover, new byte[] { 7, 8, 9 });
+        var initialCsv = Path.Combine(root, "initial.csv");
+        var deltaCsv = Path.Combine(root, "delta.csv");
+        var output = Path.Combine(root, "games.jsonl");
+
+        await File.WriteAllTextAsync(
+            initialCsv,
+            "source,key,purchase_date,rating,favorite,categories,tags,title,product_url,developer,cover_image\n"
+            + "dlsite,RJ01234567,2024-03-01,5,true,ゲーム;特選,短編,,,,\n"
+            + "fanza,d_833343,2024/06/15,4,false,漫画,連載,,,,\n"
+            + $"booth,item42,2024-07-20,,true,CG集,カラー,BOOTH CG集,https://booth.pm/ja/items/42,Boothサークル,\"{localCover}\"\n");
+
+        var dlsiteFetcher = new FakeFetcher();
+        var dmmFetcher = new FakeDmmFetcher();
+        var firstCode = await CollectorApp.RunAsync(
+            new[] { "--input", initialCsv, "--output", output },
+            dlsiteFetcher,
+            dmmFetcher,
+            TextWriter.Null,
+            new StringWriter(),
+            CancellationToken.None);
+
+        Assert.Equal(0, firstCode);
+        var initialLoaded = CatalogJsonl.Read(output);
+        Assert.Equal(3, initialLoaded.Count);
+        Assert.Equal("dlsite:RJ01234567", initialLoaded[0].Id);
+        Assert.Equal(100, initialLoaded[0].InitialUserScore);
+        Assert.True(initialLoaded[0].InitialFavorite);
+        Assert.Equal("2024-03-01", initialLoaded[0].PurchaseDate);
+        Assert.Equal("dmm:d_833343", initialLoaded[1].Id);
+        Assert.Equal(80, initialLoaded[1].InitialUserScore);
+        Assert.Equal("2024-06-15", initialLoaded[1].PurchaseDate);
+        Assert.Equal("media/dmm/d_833343/background.png", initialLoaded[1].BackgroundImage);
+        Assert.Equal("booth:item42", initialLoaded[2].Id);
+        Assert.Null(initialLoaded[2].InitialUserScore);
+        Assert.Equal("media/booth/item42/cover.png", initialLoaded[2].CoverImage);
+        Assert.Equal("media/booth/item42/cover.png", initialLoaded[2].BackgroundImage);
+
+        // 追加差分 CSV を --merge でマージ（既存 3 件を保持し、新規 1 件を追記）
+        await File.WriteAllTextAsync(
+            deltaCsv,
+            "source,key,purchase_date,rating,categories\n"
+            + "dlsite,RJ07654321,2026-12-20,3,CG集\n");
+
+        var mergeCode = await CollectorApp.RunAsync(
+            new[] { "--input", deltaCsv, "--output", output, "--merge" },
+            dlsiteFetcher,
+            dmmFetcher,
+            TextWriter.Null,
+            new StringWriter(),
+            CancellationToken.None);
+
+        Assert.Equal(0, mergeCode);
+        var mergedLoaded = CatalogJsonl.Read(output);
+        Assert.Equal(4, mergedLoaded.Count);
+        Assert.Equal(
+            new[] { "dlsite:RJ01234567", "dmm:d_833343", "booth:item42", "dlsite:RJ07654321" },
+            mergedLoaded.Select(g => g.Id).ToArray());
+        Assert.Equal(60, mergedLoaded[3].InitialUserScore);
+    }
+
+    [Fact]
+    public async Task RejectsDmmUrlIdMismatchAndInvalidManualFilenameId()
+    {
+        const string mismatchedSkuHtml = """
+            <html><head>
+            <script type="application/ld+json">
+            {"@context":"http://schema.org","@type":"Product","name":"別作品","sku":"d_999999","offers":{"url":"https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=d_999999/"}}
+            </script>
+            </head></html>
+            """;
+        Assert.False(DmmProductParser.TryParse(mismatchedSkuHtml, "d_1", "https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=d_1/", out _, out var isMismatch));
+        Assert.True(isMismatch);
+
+        var root = Path.Combine(Path.GetTempPath(), "collector-guard-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var localCover = Path.Combine(root, "cover.png");
+        await File.WriteAllBytesAsync(localCover, new byte[] { 1, 2, 3 });
+        var csv = Path.Combine(root, "input.csv");
+        var output = Path.Combine(root, "games.jsonl");
+        await File.WriteAllTextAsync(
+            csv,
+            "source,key,title,product_url,cover_image\n"
+            + "dmm,d_1,別URL作品,https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=d_2/,\n"
+            + $"booth,bad*id?,不正ID作品,https://booth.pm/ja/items/1,\"{localCover}\"\n"
+            + $"booth,ok_item,正常作品,https://booth.pm/ja/items/2,\"{localCover}\"\n");
+
+        var stderr = new StringWriter();
+        var code = await CollectorApp.RunAsync(
+            new[] { "--input", csv, "--output", output },
+            new FakeFetcher(),
+            new FakeDmmFetcher(),
+            TextWriter.Null,
+            stderr,
+            CancellationToken.None);
+
+        Assert.Equal(1, code);
+        var loaded = CatalogJsonl.Read(output);
+        Assert.Single(loaded);
+        Assert.Equal("booth:ok_item", loaded[0].Id);
+        Assert.Contains("does not match key", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
+
+        // Fetcher が ID 不一致を返した場合は手動フォールバックで誤登録しないこと
+        await File.WriteAllTextAsync(
+            csv,
+            "source,key,title,product_url\n"
+            + "dmm,d_1,誤登録防止,https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=d_1/\n");
+        var mismatchCode = await CollectorApp.RunAsync(
+            new[] { "--input", csv, "--output", output },
+            new FakeFetcher(),
+            new MismatchDmmFetcher(),
+            TextWriter.Null,
+            new StringWriter(),
+            CancellationToken.None);
+        Assert.Equal(1, mismatchCode);
+        Assert.Empty(CatalogJsonl.Read(output));
+    }
+
+    private sealed class MismatchDmmFetcher : IDmmFetcher
+    {
+        public Task<DmmFetchResult> FetchAsync(string contentId, string? explicitProductUrl, CancellationToken cancellationToken)
+        {
+            return Task.FromResult(new DmmFetchResult { Error = "id mismatch", IsIdMismatch = true });
+        }
+    }
+
+    private sealed class FakeDmmFetcher : IDmmFetcher
+    {
+        public Task<DmmFetchResult> FetchAsync(string contentId, string? explicitProductUrl, CancellationToken cancellationToken)
+        {
+            var product = new DmmProduct(
+                contentId,
+                "DMM Title " + contentId,
+                "DMM Circle",
+                "2024-05-01",
+                "https://doujin-assets.dmm.co.jp/digital/comic/" + contentId + "/cover.jpg",
+                "jpg",
+                "https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=" + contentId + "/",
+                "https://doujin-assets.dmm.co.jp/digital/comic/" + contentId + "/sample1.png",
+                "png");
+            return Task.FromResult(new DmmFetchResult
+            {
+                Product = product,
+                CoverBytes = new byte[] { 10, 11, 12 },
+                CoverExtension = "jpg",
+                BackgroundBytes = new byte[] { 13, 14, 15 },
+                BackgroundExtension = "png"
+            });
+        }
+    }
+
     private sealed class FakeFetcher : IDlsiteFetcher
     {
         public HashSet<string> Fail { get; } = new(StringComparer.Ordinal);
