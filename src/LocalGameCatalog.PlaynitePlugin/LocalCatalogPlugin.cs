@@ -40,10 +40,17 @@ namespace LocalGameCatalog.PlaynitePlugin
         private static readonly ILogger Logger = LogManager.GetLogger();
         private const string ProductLinkName = "Product page";
         private readonly LocalCatalogSettingsViewModel settings;
+        private readonly Action<LocalCatalogSettings> persistSettings;
 
         public LocalCatalogPlugin(IPlayniteAPI api)
+            : this(api, null)
+        {
+        }
+
+        internal LocalCatalogPlugin(IPlayniteAPI api, Action<LocalCatalogSettings>? persistSettings)
             : base(api)
         {
+            this.persistSettings = persistSettings ?? SavePluginSettings;
             settings = new LocalCatalogSettingsViewModel(this);
             Properties = new LibraryPluginProperties
             {
@@ -123,6 +130,8 @@ namespace LocalGameCatalog.PlaynitePlugin
             }
 
             Logger.Info("Importing local catalog from " + catalogPath);
+            var migratedSet = new HashSet<string>(settings.Settings.MigratedGameIds ?? new List<string>(), StringComparer.Ordinal);
+            var migratedChanged = false;
             var added = 0;
             var updated = 0;
             foreach (var record in records)
@@ -138,6 +147,11 @@ namespace LocalGameCatalog.PlaynitePlugin
                 if (existing == null)
                 {
                     var created = CreateAndStoreNewGame(record, catalogPath);
+                    if (migratedSet.Add(record.Id))
+                    {
+                        migratedChanged = true;
+                    }
+
                     added++;
                     yield return created;
                     continue;
@@ -150,12 +164,20 @@ namespace LocalGameCatalog.PlaynitePlugin
                 yield return existing;
             }
 
+            if (migratedChanged)
+            {
+                settings.Settings.MigratedGameIds = migratedSet.OrderBy(id => id, StringComparer.Ordinal).ToList();
+                persistSettings(settings.Settings);
+            }
+
             Logger.Info("Local catalog import finished. added=" + added.ToString(CultureInfo.InvariantCulture) + " updated=" + updated.ToString(CultureInfo.InvariantCulture));
         }
 
         internal MigrationImportSummary ApplyInitialMigration(string catalogPath)
         {
             var records = CatalogJsonl.Read(catalogPath);
+            var migratedSet = new HashSet<string>(settings.Settings.MigratedGameIds ?? new List<string>(), StringComparer.Ordinal);
+            var migratedChanged = false;
             var added = 0;
             var updated = 0;
             var skippedExcluded = 0;
@@ -171,14 +193,31 @@ namespace LocalGameCatalog.PlaynitePlugin
                 if (existing == null)
                 {
                     CreateAndStoreNewGame(record, catalogPath);
+                    if (migratedSet.Add(record.Id))
+                    {
+                        migratedChanged = true;
+                    }
+
                     added++;
                     continue;
                 }
 
                 ApplyCatalogFields(existing, record, catalogPath);
-                ApplyInitialMigrationBackfill(existing, record);
+                if (migratedSet.Add(record.Id))
+                {
+                    // 初回移行補完は作品ごとに 1 回限りとし、再実行時にユーザーの Added 等を上書きしない。
+                    ApplyInitialMigrationBackfill(existing, record);
+                    migratedChanged = true;
+                    updated++;
+                }
+
                 PlayniteApi.Database.Games.Update(existing);
-                updated++;
+            }
+
+            if (migratedChanged)
+            {
+                settings.Settings.MigratedGameIds = migratedSet.OrderBy(id => id, StringComparer.Ordinal).ToList();
+                persistSettings(settings.Settings);
             }
 
             Logger.Info(
@@ -190,13 +229,36 @@ namespace LocalGameCatalog.PlaynitePlugin
 
         internal int ExportPersonalDataCsv(string outputPath)
         {
+            if (string.IsNullOrWhiteSpace(outputPath))
+            {
+                throw new ArgumentException("出力先パスが空です。", nameof(outputPath));
+            }
+
+            var catalogPath = settings.Settings.CatalogPath;
+            if (!string.IsNullOrWhiteSpace(catalogPath)
+                && string.Equals(Path.GetFullPath(outputPath), Path.GetFullPath(catalogPath), StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ArgumentException("AI パーソナルデータ CSV の出力先にカタログ JSONL と同じファイルは指定できません。", nameof(outputPath));
+            }
+
             var pluginGames = PlayniteApi.Database.Games
                 .Where(game => game != null && game.PluginId == Id)
                 .ToList();
 
             var storeNames = new HashSet<string>(StringComparer.Ordinal);
+            var storeIds = new HashSet<string>(StringComparer.Ordinal);
             foreach (var game in pluginGames)
             {
+                if (!string.IsNullOrWhiteSpace(game.GameId))
+                {
+                    storeIds.Add(game.GameId);
+                    var colonIndex = game.GameId.IndexOf(':');
+                    if (colonIndex >= 0 && colonIndex + 1 < game.GameId.Length)
+                    {
+                        storeIds.Add(game.GameId.Substring(colonIndex + 1));
+                    }
+                }
+
                 if (game.SourceId == Guid.Empty)
                 {
                     continue;
@@ -231,7 +293,7 @@ namespace LocalGameCatalog.PlaynitePlugin
                 });
             }
 
-            PersonalDataCsvExporter.WriteAtomic(outputPath, records, storeNames);
+            PersonalDataCsvExporter.WriteAtomic(outputPath, records, storeNames, storeIds);
             Logger.Info("Exported AI personal data CSV. count=" + records.Count.ToString(CultureInfo.InvariantCulture) + " path=" + outputPath);
             return records.Count;
         }

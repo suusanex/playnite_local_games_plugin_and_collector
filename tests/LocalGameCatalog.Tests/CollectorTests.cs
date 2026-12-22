@@ -347,6 +347,71 @@ public class CollectorTests
         Assert.Equal(60, mergedLoaded[3].InitialUserScore);
     }
 
+    [Fact]
+    public async Task RejectsDmmUrlIdMismatchAndInvalidManualFilenameId()
+    {
+        const string mismatchedSkuHtml = """
+            <html><head>
+            <script type="application/ld+json">
+            {"@context":"http://schema.org","@type":"Product","name":"別作品","sku":"d_999999","offers":{"url":"https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=d_999999/"}}
+            </script>
+            </head></html>
+            """;
+        Assert.False(DmmProductParser.TryParse(mismatchedSkuHtml, "d_1", "https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=d_1/", out _, out var isMismatch));
+        Assert.True(isMismatch);
+
+        var root = Path.Combine(Path.GetTempPath(), "collector-guard-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var localCover = Path.Combine(root, "cover.png");
+        await File.WriteAllBytesAsync(localCover, new byte[] { 1, 2, 3 });
+        var csv = Path.Combine(root, "input.csv");
+        var output = Path.Combine(root, "games.jsonl");
+        await File.WriteAllTextAsync(
+            csv,
+            "source,key,title,product_url,cover_image\n"
+            + "dmm,d_1,別URL作品,https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=d_2/,\n"
+            + $"booth,bad*id?,不正ID作品,https://booth.pm/ja/items/1,\"{localCover}\"\n"
+            + $"booth,ok_item,正常作品,https://booth.pm/ja/items/2,\"{localCover}\"\n");
+
+        var stderr = new StringWriter();
+        var code = await CollectorApp.RunAsync(
+            new[] { "--input", csv, "--output", output },
+            new FakeFetcher(),
+            new FakeDmmFetcher(),
+            TextWriter.Null,
+            stderr,
+            CancellationToken.None);
+
+        Assert.Equal(1, code);
+        var loaded = CatalogJsonl.Read(output);
+        Assert.Single(loaded);
+        Assert.Equal("booth:ok_item", loaded[0].Id);
+        Assert.Contains("does not match key", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
+
+        // Fetcher が ID 不一致を返した場合は手動フォールバックで誤登録しないこと
+        await File.WriteAllTextAsync(
+            csv,
+            "source,key,title,product_url\n"
+            + "dmm,d_1,誤登録防止,https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=d_1/\n");
+        var mismatchCode = await CollectorApp.RunAsync(
+            new[] { "--input", csv, "--output", output },
+            new FakeFetcher(),
+            new MismatchDmmFetcher(),
+            TextWriter.Null,
+            new StringWriter(),
+            CancellationToken.None);
+        Assert.Equal(1, mismatchCode);
+        Assert.Empty(CatalogJsonl.Read(output));
+    }
+
+    private sealed class MismatchDmmFetcher : IDmmFetcher
+    {
+        public Task<DmmFetchResult> FetchAsync(string contentId, string? explicitProductUrl, CancellationToken cancellationToken)
+        {
+            return Task.FromResult(new DmmFetchResult { Error = "id mismatch", IsIdMismatch = true });
+        }
+    }
+
     private sealed class FakeDmmFetcher : IDmmFetcher
     {
         public Task<DmmFetchResult> FetchAsync(string contentId, string? explicitProductUrl, CancellationToken cancellationToken)

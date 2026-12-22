@@ -250,7 +250,7 @@ internal static class CollectorApp
             }, row);
             return (record, null);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             return (null, exception.Message);
         }
@@ -275,7 +275,7 @@ internal static class CollectorApp
 
         if (!result.Succeeded || result.Product is null)
         {
-            if (HasManualFallback(row))
+            if (!result.IsIdMismatch && HasManualFallback(row))
             {
                 return CreateManualRow(row, catalogPath, pendingMedia);
             }
@@ -325,7 +325,7 @@ internal static class CollectorApp
             }, row);
             return (record, null);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             return (null, exception.Message);
         }
@@ -403,7 +403,7 @@ internal static class CollectorApp
             }, row);
             return (record, null);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             return (null, exception.Message);
         }
@@ -627,13 +627,20 @@ internal static class CollectorApp
         {
             if (!string.IsNullOrWhiteSpace(rawKey))
             {
-                if (DmmIds.TryNormalize(rawKey, out sourceId))
+                if (!DmmIds.TryNormalize(rawKey, out sourceId))
                 {
-                    return true;
+                    error = "key is not a valid DMM content id.";
+                    return false;
                 }
 
-                error = "key is not a valid DMM content id.";
-                return false;
+                if (DmmIds.TryExtractFromUrl(productUrl, out var urlId)
+                    && !string.Equals(urlId, sourceId, StringComparison.OrdinalIgnoreCase))
+                {
+                    error = "product_url id (" + urlId + ") does not match key (" + sourceId + ").";
+                    return false;
+                }
+
+                return true;
             }
 
             if (DmmIds.TryExtractFromUrl(productUrl, out sourceId))
@@ -652,11 +659,19 @@ internal static class CollectorApp
             return false;
         }
 
+        if (trimmed == "." || trimmed == ".." || trimmed.EndsWith(".", StringComparison.Ordinal))
+        {
+            error = "key is not a valid directory name.";
+            return false;
+        }
+
+        var invalidFileNameChars = Path.GetInvalidFileNameChars();
         foreach (var ch in trimmed)
         {
-            if (ch == ':' || ch == '/' || ch == '\\' || char.IsWhiteSpace(ch))
+            if (ch == ':' || ch == '/' || ch == '\\' || char.IsWhiteSpace(ch) || char.IsControl(ch)
+                || Array.IndexOf(invalidFileNameChars, ch) >= 0)
             {
-                error = "key must not contain separators or whitespace.";
+                error = "key contains characters not allowed in identifiers or file names.";
                 return false;
             }
         }

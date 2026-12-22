@@ -28,6 +28,8 @@ internal sealed class DmmFetchResult
 
     public string? Error { get; init; }
 
+    public bool IsIdMismatch { get; init; }
+
     public bool Succeeded => Product is not null && Error is null;
 }
 
@@ -47,8 +49,14 @@ internal sealed class DmmHttpFetcher : IDmmFetcher
 
     public async Task<DmmFetchResult> FetchAsync(string contentId, string? explicitProductUrl, CancellationToken cancellationToken)
     {
+        if (!TryResolveCandidateUrls(contentId, explicitProductUrl, out var candidateUrls, out var isIdMismatch, out var urlError))
+        {
+            return new DmmFetchResult { Error = urlError, IsIdMismatch = isIdMismatch };
+        }
+
         string? lastError = null;
-        foreach (var candidateUrl in CandidateUrls(contentId, explicitProductUrl))
+        var sawIdMismatch = false;
+        foreach (var candidateUrl in candidateUrls)
         {
             var result = await TryFetchPageAsync(contentId, candidateUrl, cancellationToken).ConfigureAwait(false);
             if (result.Succeeded || result.Product is not null)
@@ -56,36 +64,69 @@ internal sealed class DmmHttpFetcher : IDmmFetcher
                 return result;
             }
 
+            sawIdMismatch |= result.IsIdMismatch;
             lastError = result.Error;
         }
 
-        return new DmmFetchResult { Error = lastError ?? "DMM product was not found." };
+        return new DmmFetchResult { Error = lastError ?? "DMM product was not found.", IsIdMismatch = sawIdMismatch };
     }
 
-    private static IReadOnlyList<string> CandidateUrls(string contentId, string? explicitProductUrl)
+    private static bool TryResolveCandidateUrls(
+        string contentId,
+        string? explicitProductUrl,
+        out IReadOnlyList<string> urls,
+        out bool isIdMismatch,
+        out string error)
     {
-        if (!string.IsNullOrWhiteSpace(explicitProductUrl)
-            && Uri.TryCreate(explicitProductUrl, UriKind.Absolute, out var uri)
-            && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+        urls = Array.Empty<string>();
+        isIdMismatch = false;
+        error = "";
+        if (!string.IsNullOrWhiteSpace(explicitProductUrl))
         {
-            return [uri.AbsoluteUri];
+            if (!Uri.TryCreate(explicitProductUrl, UriKind.Absolute, out var uri)
+                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                error = "Explicit DMM URL must be an absolute http(s) URL.";
+                return false;
+            }
+
+            var host = uri.Host.ToLowerInvariant();
+            if (host != "dmm.co.jp" && !host.EndsWith(".dmm.co.jp", StringComparison.Ordinal)
+                && host != "dmm.com" && !host.EndsWith(".dmm.com", StringComparison.Ordinal))
+            {
+                error = "Explicit DMM URL must point to a dmm.co.jp or dmm.com host.";
+                return false;
+            }
+
+            if (DmmIds.TryExtractFromUrl(uri.AbsoluteUri, out var extractedId)
+                && !string.Equals(extractedId, contentId, StringComparison.OrdinalIgnoreCase))
+            {
+                isIdMismatch = true;
+                error = "Explicit DMM URL id (" + extractedId + ") does not match requested id (" + contentId + ").";
+                return false;
+            }
+
+            urls = [uri.AbsoluteUri];
+            return true;
         }
 
         var escaped = Uri.EscapeDataString(contentId);
         if (contentId.StartsWith("d_", StringComparison.OrdinalIgnoreCase))
         {
-            return
+            urls =
             [
                 "https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=" + escaped + "/"
             ];
+            return true;
         }
 
-        return
+        urls =
         [
             "https://dlsoft.dmm.co.jp/detail/" + escaped + "/",
             "https://dlsoft.dmm.com/detail/" + escaped + "/",
             "https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=" + escaped + "/"
         ];
+        return true;
     }
 
     private async Task<DmmFetchResult> TryFetchPageAsync(string contentId, string url, CancellationToken cancellationToken)
@@ -106,9 +147,13 @@ internal sealed class DmmHttpFetcher : IDmmFetcher
             return new DmmFetchResult { Error = "DMM product was not found." };
         }
 
-        if (!DmmProductParser.TryParse(html, contentId, url, out var product) || product is null)
+        if (!DmmProductParser.TryParse(html, contentId, url, out var product, out var isIdMismatch) || product is null)
         {
-            return new DmmFetchResult { Error = "DMM product metadata could not be parsed." };
+            return new DmmFetchResult
+            {
+                Error = isIdMismatch ? "DMM product page id does not match requested id." : "DMM product metadata could not be parsed.",
+                IsIdMismatch = isIdMismatch
+            };
         }
 
         byte[]? coverBytes = null;

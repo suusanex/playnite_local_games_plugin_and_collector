@@ -135,7 +135,7 @@ public class CatalogTests
                     UserScore = 80,
                     Favorite = false,
                     Categories = new[] { "CG集", "DMM購入", "ＤＬｓｉｔｅ", "FANZA同人" },
-                    Tags = new[] { "高画質", "BOOTH購入", "https://example.test/x", "RJ01234567", "d_833343", "独自ストア名" }
+                    Tags = new[] { "高画質", "BOOTH購入", "https://example.test/x", "RJ01234567", "d_833343", "silkysall_0047", "item42", "独自ストア名" }
                 },
                 new PersonalDataGameRecord
                 {
@@ -156,7 +156,8 @@ public class CatalogTests
                     Tags = new[] { "短編", "周回" }
                 }
             },
-            additionalStoreNames: new[] { "独自ストア名" });
+            additionalStoreNames: new[] { "独自ストア名" },
+            additionalStoreIds: new[] { "item42" });
 
         var lines = csv.TrimEnd('\n').Split('\n');
         Assert.Equal("title,developer,release_date,added_date,user_score,favorite,completion_status,categories,tags", lines[0]);
@@ -167,10 +168,38 @@ public class CatalogTests
         Assert.DoesNotContain("dlsite", csv, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("fanza", csv, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("booth", csv, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("silkysall_0047", csv, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("item42", csv, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("http", csv, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("独自ストア名", csv, StringComparison.Ordinal);
         Assert.DoesNotContain("notes", lines[0], StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("source", lines[0], StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void RejectsUnsafeFilenameCharactersInSourceId()
+    {
+        var wildcard = new CatalogGame
+        {
+            SchemaVersion = 1,
+            Source = "booth",
+            SourceId = "bad*id?",
+            Id = "booth:bad*id?",
+            Name = "不正ID",
+            ProductUrl = "https://booth.pm/ja/items/1"
+        };
+        Assert.Throws<CatalogValidationException>(() => CatalogValidation.EnsureValid(wildcard));
+
+        var dotdot = new CatalogGame
+        {
+            SchemaVersion = 1,
+            Source = "booth",
+            SourceId = "..",
+            Id = "booth:..",
+            Name = "不正ID",
+            ProductUrl = "https://booth.pm/ja/items/2"
+        };
+        Assert.Throws<CatalogValidationException>(() => CatalogValidation.EnsureValid(dotdot));
     }
 
     [Fact]
