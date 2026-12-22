@@ -35,7 +35,8 @@ public class PluginIntegrationTests
             Directory.CreateDirectory(installDir);
 
             var api = new FakePlayniteApi(Path.Combine(tempRoot, "ext-data"));
-            var plugin = new LocalCatalogPlugin(api);
+            var savedSnapshots = new List<List<string>>();
+            var plugin = new LocalCatalogPlugin(api, s => savedSnapshots.Add(new List<string>(s.MigratedGameIds)));
             var catalogPath = Path.Combine(tempRoot, "games.jsonl");
             ((LocalCatalogSettingsViewModel)plugin.GetSettings(false)).Settings.CatalogPath = catalogPath;
 
@@ -177,6 +178,29 @@ public class PluginIntegrationTests
             Assert.Equal(new DateTime(2026, 12, 23), addedDelta.Added);
             Assert.Equal(60, addedDelta.UserScore);
 
+            // 再実行ガード: 移行後に Added や評価を変更してから ApplyInitialMigration を誤って再実行しても上書きされないこと
+            migratedPr2.Added = new DateTime(2022, 1, 5);
+            addedDelta.Added = new DateTime(2026, 12, 25);
+            addedDelta.UserScore = null;
+            var secondMigration = plugin.ApplyInitialMigration(catalogPath);
+            Assert.Equal(0, secondMigration.Added);
+            Assert.Equal(0, secondMigration.Updated);
+            Assert.Equal(new DateTime(2022, 1, 5), migratedPr2.Added);
+            Assert.Equal(new DateTime(2026, 12, 25), addedDelta.Added);
+            Assert.Null(addedDelta.UserScore);
+            Assert.Equal(2, savedSnapshots.Count);
+            Assert.Equal(new[] { "dlsite:RJ01000001", "dmm:d_833343", "dmm:silkysall_0047" }, savedSnapshots[1]);
+
+            // 非 d_ DMM 商品 ID（silkysall_0047）をタグに付けた場合も AI CSV から除外されること
+            var leakTag = new Tag("silkysall_0047");
+            api.Database.Tags.Add(leakTag);
+            addedDelta.TagIds = new List<Guid> { leakTag.Id };
+
+            // カタログ JSONL と同じパスへの CSV 書き出しは拒否し、既存カタログを壊さないこと
+            var originalCatalogText = File.ReadAllText(catalogPath);
+            Assert.Throws<ArgumentException>(() => plugin.ExportPersonalDataCsv(catalogPath));
+            Assert.Equal(originalCatalogText, File.ReadAllText(catalogPath));
+
             // AI パーソナルデータ CSV 書き出し（Hidden 除外、ストア情報・メモなし、購入順）
             var exportPath = Path.Combine(tempRoot, "ai-export.csv");
             var exportedCount = plugin.ExportPersonalDataCsv(exportPath);
@@ -185,8 +209,8 @@ public class PluginIntegrationTests
             var csvText = File.ReadAllText(exportPath);
             var lines = csvText.TrimEnd('\n').Split('\n');
             Assert.Equal(PersonalDataCsvExporter.HeaderLine, lines[0]);
-            Assert.Equal("DLsiteゲーム,CircleOne,2023-05-01,2023-06-10,,false,,,プレイ済み", lines[1]);
-            Assert.Equal("DMM追加ゲーム,CircleThree,,2026-12-23,60,false,,CG集,", lines[2]);
+            Assert.Equal("DLsiteゲーム,CircleOne,2023-05-01,2022-01-05,,false,,,プレイ済み", lines[1]);
+            Assert.Equal("DMM追加ゲーム,CircleThree,,2026-12-25,,false,,CG集,", lines[2]);
             Assert.DoesNotContain("DMM漫画", csvText, StringComparison.Ordinal);
             Assert.DoesNotContain("private-note", csvText, StringComparison.Ordinal);
             Assert.DoesNotContain("https://", csvText, StringComparison.OrdinalIgnoreCase);

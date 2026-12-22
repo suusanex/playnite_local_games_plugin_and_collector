@@ -141,9 +141,9 @@ PR #2 の動作確認で作成したテスト用 `catalog/`（例: `RJ01041722` 
 - **既存作品**: 作品名、製品ページのリンク（`Product page`）、カバー画像、背景画像、開発元、発売日、ソース名（`DLsite` / `DMM` / `FANZA` / `BOOTH` 等）のみを更新します。
 - **上書きしないユーザー状態**: 追加日（`Added`）、評価（`UserScore`）、お気に入り（`Favorite`）、カテゴリ、タグ、非表示（`Hidden`）、クリア状態、プレイ時間、インストール状態、インストール先（`InstallDirectory`）、メモ（`Notes`）。移行後に評価を未評価に戻した場合やお気に入りを外した場合、タグ／カテゴリを消した場合でも、再取り込みで元に戻ることはありません。
 
-### 明示メニュー「初回移行データを反映」（1 回限り）
+### 明示メニュー「初回移行データを反映」（作品ごとに 1 回限り）
 
-確認ダイアログで **はい** を選んだ場合だけ実行されます。未登録作品の追加に加え、すでに登録済みの作品へ次を補完します。
+確認ダイアログで **はい** を選んだ場合だけ実行されます。未登録作品の追加に加え、すでに登録済みの作品（未移行のもの）へ次を補完します。処理済み（新規追加・補完済み）のカタログ ID はプラグイン設定（`MigratedGameIds`）に記録されるため、移行後に誤って再実行しても、`Added` を含むユーザーの編集や値削除を上書きしません。
 
 - 有効な `purchaseDate` があれば `Added` を購入日で更新
 - `UserScore` が未設定（`null`）のときだけ `initialUserScore` を設定
@@ -169,7 +169,8 @@ Playnite のメインメニュー → **Local Game Catalog** → **AI パーソ�
 title,developer,release_date,added_date,user_score,favorite,completion_status,categories,tags
 ```
 
-- 除外されるもの: `Source`、`SourceId`、`GameId`、`PluginId`、`Links`（製品 URL）、`InstallDirectory`、`CoverImage`、`BackgroundImage`、`Icon`、`Notes`、`Playtime`、`LastActivity`、および URL・ストア作品 ID（`RJ`/`VJ`/`BJ` + 数字、`d_` + 数字）・`dlsite`/`dmm`/`fanza`/`booth`（全角 ASCII 含む）・登録済み `GameSource.Name` を含むカテゴリ／タグ。
+- 除外されるもの: `Source`、`SourceId`、`GameId`、`PluginId`、`Links`（製品 URL）、`InstallDirectory`、`CoverImage`、`BackgroundImage`、`Icon`、`Notes`、`Playtime`、`LastActivity`、および URL・ストア作品 ID（`RJ`/`VJ`/`BJ` + 数字、`d_` + 数字、`英小文字英数字_4桁以上数字` 例: `silkysall_0047`、および登録済み作品の `GameId` / `sourceId`）・`dlsite`/`dmm`/`fanza`/`booth`（全角 ASCII 含む）・登録済み `GameSource.Name` を含むカテゴリ／タグ。
+- 誤上書き防止: 設定されているカタログ JSONL と同じパスを出力先に指定した場合はエラーとして拒否します。
 
 ## 確認結果
 

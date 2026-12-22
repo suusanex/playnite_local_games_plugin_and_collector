@@ -75,7 +75,13 @@ internal static class DmmProductParser
 
     public static bool TryParse(string html, string requestedId, string fallbackUrl, out DmmProduct? product)
     {
+        return TryParse(html, requestedId, fallbackUrl, out product, out _);
+    }
+
+    public static bool TryParse(string html, string requestedId, string fallbackUrl, out DmmProduct? product, out bool isIdMismatch)
+    {
         product = null;
+        isIdMismatch = false;
         if (string.IsNullOrWhiteSpace(html))
         {
             return false;
@@ -87,6 +93,7 @@ internal static class DmmProductParser
         string? imageUrl = null;
         string? backgroundUrl = null;
         string? breadcrumbMaker = null;
+        string? sku = null;
 
         foreach (Match match in LdJsonPattern.Matches(html))
         {
@@ -115,7 +122,8 @@ internal static class DmmProductParser
                     ref productUrl,
                     ref imageUrl,
                     ref backgroundUrl,
-                    ref breadcrumbMaker);
+                    ref breadcrumbMaker,
+                    ref sku);
             }
         }
 
@@ -145,9 +153,24 @@ internal static class DmmProductParser
             return false;
         }
 
+        if (!string.IsNullOrWhiteSpace(sku)
+            && DmmIds.TryNormalize(sku, out var normalizedSku)
+            && !string.Equals(normalizedSku, requestedId, StringComparison.OrdinalIgnoreCase))
+        {
+            isIdMismatch = true;
+            return false;
+        }
+
         if (string.IsNullOrWhiteSpace(productUrl))
         {
             productUrl = NormalizeHttpUrl(fallbackUrl) ?? fallbackUrl;
+        }
+
+        if (DmmIds.TryExtractFromUrl(productUrl, out var parsedUrlId)
+            && !string.Equals(parsedUrlId, requestedId, StringComparison.OrdinalIgnoreCase))
+        {
+            isIdMismatch = true;
+            return false;
         }
 
         if (string.IsNullOrWhiteSpace(backgroundUrl))
@@ -210,13 +233,14 @@ internal static class DmmProductParser
         ref string? productUrl,
         ref string? imageUrl,
         ref string? backgroundUrl,
-        ref string? breadcrumbMaker)
+        ref string? breadcrumbMaker,
+        ref string? sku)
     {
         if (element.ValueKind == JsonValueKind.Array)
         {
             foreach (var item in element.EnumerateArray())
             {
-                InspectLdJsonElement(item, ref name, ref makerName, ref productUrl, ref imageUrl, ref backgroundUrl, ref breadcrumbMaker);
+                InspectLdJsonElement(item, ref name, ref makerName, ref productUrl, ref imageUrl, ref backgroundUrl, ref breadcrumbMaker, ref sku);
             }
 
             return;
@@ -233,6 +257,11 @@ internal static class DmmProductParser
             if (string.IsNullOrWhiteSpace(name))
             {
                 name = DecodeText(ReadString(element, "name"));
+            }
+
+            if (string.IsNullOrWhiteSpace(sku))
+            {
+                sku = DecodeText(ReadString(element, "sku"));
             }
 
             if (string.IsNullOrWhiteSpace(makerName)

@@ -158,10 +158,17 @@ namespace LocalGameCatalog.Core
                 return false;
             }
 
+            if (sourceId == "." || sourceId == ".." || sourceId.EndsWith(".", StringComparison.Ordinal))
+            {
+                return false;
+            }
+
             for (var i = 0; i < sourceId.Length; i++)
             {
                 var ch = sourceId[i];
-                if (ch == ':' || ch == '/' || ch == '\\' || char.IsWhiteSpace(ch))
+                if (ch == ':' || ch == '/' || ch == '\\' || ch == '*' || ch == '?' || ch == '"'
+                    || ch == '<' || ch == '>' || ch == '|'
+                    || char.IsWhiteSpace(ch) || char.IsControl(ch))
                 {
                     return false;
                 }

@@ -40,7 +40,7 @@ namespace LocalGameCatalog.Core
         public const string HeaderLine = "title,developer,release_date,added_date,user_score,favorite,completion_status,categories,tags";
 
         private static readonly Regex StoreProductIdPattern = new(
-            "^(?:(?:rj|vj|bj)\\d{4,}|d_\\d+)$",
+            "^(?:(?:rj|vj|bj)\\d{4,}|d_\\d+|[a-z][a-z0-9]*_\\d{4,})$",
             RegexOptions.CultureInvariant);
 
         private static readonly Regex BoothWordPattern = new(
@@ -49,7 +49,8 @@ namespace LocalGameCatalog.Core
 
         public static string FormatCsv(
             IEnumerable<PersonalDataGameRecord> records,
-            IEnumerable<string>? additionalStoreNames = null)
+            IEnumerable<string>? additionalStoreNames = null,
+            IEnumerable<string>? additionalStoreIds = null)
         {
             if (records is null)
             {
@@ -57,6 +58,7 @@ namespace LocalGameCatalog.Core
             }
 
             var dynamicStoreTokens = NormalizeStoreTokens(additionalStoreNames);
+            var dynamicStoreIds = NormalizeExactIds(additionalStoreIds);
             var ordered = records
                 .Where(record => record != null)
                 .OrderBy(record => string.IsNullOrWhiteSpace(record.AddedDate) ? 1 : 0)
@@ -69,8 +71,8 @@ namespace LocalGameCatalog.Core
             builder.Append(HeaderLine).Append('\n');
             foreach (var record in ordered)
             {
-                var categories = FilterAndJoinLabels(record.Categories, dynamicStoreTokens);
-                var tags = FilterAndJoinLabels(record.Tags, dynamicStoreTokens);
+                var categories = FilterAndJoinLabels(record.Categories, dynamicStoreTokens, dynamicStoreIds);
+                var tags = FilterAndJoinLabels(record.Tags, dynamicStoreTokens, dynamicStoreIds);
                 var scoreText = record.UserScore.HasValue
                     ? record.UserScore.Value.ToString(CultureInfo.InvariantCulture)
                     : "";
@@ -94,7 +96,8 @@ namespace LocalGameCatalog.Core
         public static void WriteAtomic(
             string path,
             IEnumerable<PersonalDataGameRecord> records,
-            IEnumerable<string>? additionalStoreNames = null)
+            IEnumerable<string>? additionalStoreNames = null,
+            IEnumerable<string>? additionalStoreIds = null)
         {
             if (string.IsNullOrWhiteSpace(path))
             {
@@ -109,7 +112,7 @@ namespace LocalGameCatalog.Core
             }
 
             Directory.CreateDirectory(directory);
-            var csv = FormatCsv(records, additionalStoreNames);
+            var csv = FormatCsv(records, additionalStoreNames, additionalStoreIds);
             var temporary = fullPath + ".tmp";
             try
             {
@@ -141,12 +144,18 @@ namespace LocalGameCatalog.Core
             }
         }
 
-        public static bool IsStoreIdentifyingLabel(string? label, IEnumerable<string>? additionalStoreNames = null)
+        public static bool IsStoreIdentifyingLabel(
+            string? label,
+            IEnumerable<string>? additionalStoreNames = null,
+            IEnumerable<string>? additionalStoreIds = null)
         {
-            return IsStoreIdentifyingLabel(label, NormalizeStoreTokens(additionalStoreNames));
+            return IsStoreIdentifyingLabel(label, NormalizeStoreTokens(additionalStoreNames), NormalizeExactIds(additionalStoreIds));
         }
 
-        private static bool IsStoreIdentifyingLabel(string? label, IReadOnlyList<string> dynamicStoreTokens)
+        private static bool IsStoreIdentifyingLabel(
+            string? label,
+            IReadOnlyList<string> dynamicStoreTokens,
+            ISet<string> dynamicStoreIds)
         {
             if (string.IsNullOrWhiteSpace(label))
             {
@@ -155,6 +164,11 @@ namespace LocalGameCatalog.Core
 
             var normalized = FoldToLowerAscii(label!.Trim());
             if (normalized.Length == 0)
+            {
+                return true;
+            }
+
+            if (dynamicStoreIds.Contains(normalized))
             {
                 return true;
             }
@@ -193,6 +207,31 @@ namespace LocalGameCatalog.Core
             }
 
             return false;
+        }
+
+        private static ISet<string> NormalizeExactIds(IEnumerable<string>? additionalStoreIds)
+        {
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            if (additionalStoreIds == null)
+            {
+                return ids;
+            }
+
+            foreach (var raw in additionalStoreIds)
+            {
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    continue;
+                }
+
+                var folded = FoldToLowerAscii(raw.Trim());
+                if (folded.Length > 0)
+                {
+                    ids.Add(folded);
+                }
+            }
+
+            return ids;
         }
 
         private static IReadOnlyList<string> NormalizeStoreTokens(IEnumerable<string>? additionalStoreNames)
@@ -246,7 +285,10 @@ namespace LocalGameCatalog.Core
             return builder.ToString();
         }
 
-        private static string FilterAndJoinLabels(IReadOnlyList<string>? labels, IReadOnlyList<string> dynamicStoreTokens)
+        private static string FilterAndJoinLabels(
+            IReadOnlyList<string>? labels,
+            IReadOnlyList<string> dynamicStoreTokens,
+            ISet<string> dynamicStoreIds)
         {
             if (labels == null || labels.Count == 0)
             {
@@ -254,7 +296,7 @@ namespace LocalGameCatalog.Core
             }
 
             var kept = labels
-                .Where(label => !IsStoreIdentifyingLabel(label, dynamicStoreTokens))
+                .Where(label => !IsStoreIdentifyingLabel(label, dynamicStoreTokens, dynamicStoreIds))
                 .Select(label => label.Trim())
                 .Distinct(StringComparer.Ordinal)
                 .OrderBy(label => label, StringComparer.Ordinal)
